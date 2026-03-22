@@ -5,12 +5,13 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Send, Paperclip, ArrowLeft, Check, CheckCheck, Settings2, Users } from 'lucide-react';
+import { Send, Paperclip, ArrowLeft, Check, CheckCheck, Settings2, Users, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies, relationshipLabels } from '@/lib/relationship-themes';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import ViewProfileDialog from './ViewProfileDialog';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
 
@@ -42,6 +43,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const [isGroup, setIsGroup] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [participants, setParticipants] = useState<ParticipantProfile[]>([]);
+  const [showProfile, setShowProfile] = useState(false);
+  const [viewingProfile, setViewingProfile] = useState<Tables<'profiles'> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -280,7 +283,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                 <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-card bg-online" />
               )}
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0 cursor-pointer" onClick={() => { setViewingProfile(otherUser); setShowProfile(true); }}>
               <p className="font-medium text-sm text-foreground">{otherUser?.username}</p>
               <p className="text-xs text-muted-foreground">
                 {isTyping ? (
@@ -295,6 +298,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                 ) : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? `Last seen ${format(new Date(otherUser.last_seen), 'HH:mm')}` : 'Offline'}
               </p>
             </div>
+
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setViewingProfile(otherUser); setShowProfile(true); }}>
+              <User className="h-4 w-4" />
+            </Button>
 
             <Popover open={showRelSettings} onOpenChange={setShowRelSettings}>
               <PopoverTrigger asChild>
@@ -436,6 +443,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           </Button>
         </div>
       </div>
+      <ViewProfileDialog open={showProfile} onOpenChange={setShowProfile} profile={viewingProfile} />
     </div>
   );
 };
