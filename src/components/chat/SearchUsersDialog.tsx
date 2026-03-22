@@ -90,14 +90,13 @@ const SearchUsersDialog = ({ open, onOpenChange, onConversationCreated }: Search
       }
     }
 
-    // Create new conversation
-    const { data: conv, error: convError } = await supabase
+    // Create new conversation — generate ID client-side to avoid SELECT policy issue
+    const convId = crypto.randomUUID();
+    const { error: convError } = await supabase
       .from('conversations')
-      .insert({ type: 'direct' })
-      .select()
-      .single();
+      .insert({ id: convId, type: 'direct' });
 
-    if (convError || !conv) {
+    if (convError) {
       toast({ title: 'Error', description: 'Could not create conversation', variant: 'destructive' });
       return;
     }
