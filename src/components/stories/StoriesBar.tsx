@@ -1,0 +1,130 @@
+import { useState, useEffect } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/contexts/AuthContext';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Plus } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import CreateStoryDialog from './CreateStoryDialog';
+import StoryViewer from './StoryViewer';
+import type { Tables } from '@/integrations/supabase/types';
+
+type Story = Tables<'stories'>;
+
+interface GroupedStory {
+  userId: string;
+  username: string;
+  avatarUrl: string | null;
+  stories: Story[];
+}
+
+const StoriesBar = () => {
+  const { user } = useAuth();
+  const [groupedStories, setGroupedStories] = useState<GroupedStory[]>([]);
+  const [showCreate, setShowCreate] = useState(false);
+  const [viewingStory, setViewingStory] = useState<GroupedStory | null>(null);
+
+  const fetchStories = async () => {
+    const { data: stories } = await supabase
+      .from('stories')
+      .select('*')
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: true });
+
+    if (!stories) return;
+
+    const userIds = [...new Set(stories.map(s => s.user_id))];
+    const { data: profiles } = await supabase
+      .from('profiles')
+      .select('user_id, username, avatar_url')
+      .in('user_id', userIds);
+
+    const grouped: GroupedStory[] = userIds.map(uid => {
+      const profile = profiles?.find(p => p.user_id === uid);
+      return {
+        userId: uid,
+        username: profile?.username || 'Unknown',
+        avatarUrl: profile?.avatar_url || null,
+        stories: stories.filter(s => s.user_id === uid),
+      };
+    });
+
+    // Put current user first
+    const myIndex = grouped.findIndex(g => g.userId === user?.id);
+    if (myIndex > 0) {
+      const [mine] = grouped.splice(myIndex, 1);
+      grouped.unshift(mine);
+    }
+
+    setGroupedStories(grouped);
+  };
+
+  useEffect(() => {
+    fetchStories();
+  }, [user]);
+
+  const myStory = groupedStories.find(g => g.userId === user?.id);
+
+  return (
+    <>
+      <div className="flex items-center gap-3 overflow-x-auto p-3 border-b border-border scrollbar-thin">
+        {/* Add story button */}
+        <button
+          onClick={() => setShowCreate(true)}
+          className="flex flex-col items-center gap-1 shrink-0"
+        >
+          <div className="relative">
+            <Avatar className="h-14 w-14">
+              {myStory ? (
+                <>
+                  <AvatarImage src={myStory.avatarUrl || ''} />
+                  <AvatarFallback className="bg-primary/20 text-primary">
+                    {myStory.username.charAt(0).toUpperCase()}
+                  </AvatarFallback>
+                </>
+              ) : (
+                <AvatarFallback className="bg-secondary">
+                  <Plus className="h-5 w-5 text-muted-foreground" />
+                </AvatarFallback>
+              )}
+            </Avatar>
+            <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground">
+              +
+            </span>
+          </div>
+          <span className="text-[10px] text-muted-foreground">Your Story</span>
+        </button>
+
+        {/* Other stories */}
+        {groupedStories.filter(g => g.userId !== user?.id).map((group) => (
+          <button
+            key={group.userId}
+            onClick={() => setViewingStory(group)}
+            className="flex flex-col items-center gap-1 shrink-0"
+          >
+            <div className="rounded-full p-0.5 bg-gradient-to-tr from-primary to-accent">
+              <Avatar className="h-14 w-14 border-2 border-card">
+                <AvatarImage src={group.avatarUrl || ''} />
+                <AvatarFallback className="bg-secondary text-secondary-foreground text-sm">
+                  {group.username.charAt(0).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+            </div>
+            <span className="text-[10px] text-muted-foreground max-w-[60px] truncate">
+              {group.username}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <CreateStoryDialog open={showCreate} onOpenChange={setShowCreate} onCreated={fetchStories} />
+      {viewingStory && (
+        <StoryViewer
+          group={viewingStory}
+          onClose={() => setViewingStory(null)}
+        />
+      )}
+    </>
+  );
+};
+
+export default StoriesBar;

@@ -1,0 +1,47 @@
+import type { Database } from '@/integrations/supabase/types';
+
+type RelationshipType = Database['public']['Enums']['relationship_type'];
+
+export const relationshipThemeClass: Record<RelationshipType, string> = {
+  friend: 'theme-friend',
+  best_friend: 'theme-best-friend',
+  brother: 'theme-brother',
+  sister: 'theme-sister',
+  girlfriend: 'theme-girlfriend',
+  boyfriend: 'theme-boyfriend',
+  husband: 'theme-husband',
+  wife: 'theme-wife',
+};
+
+export const relationshipEmojis: Record<RelationshipType, string[]> = {
+  friend: ['👍', '😂', '🔥', '💪', '🎉', '😎'],
+  best_friend: ['🤝', '😂', '🔥', '💜', '🎊', '😈'],
+  brother: ['🙏', '😊', '💙', '💪', '🤜', '👊'],
+  sister: ['🙏', '😊', '💖', '🌸', '✨', '🤗'],
+  girlfriend: ['❤️', '😘', '🥰', '💕', '😍', '💋'],
+  boyfriend: ['❤️', '😘', '🥰', '💕', '😍', '🔥'],
+  husband: ['❤️', '💛', '🥰', '👑', '💍', '🌹'],
+  wife: ['❤️', '💛', '🥰', '👑', '💍', '🌹'],
+};
+
+export const relationshipLabels: Record<RelationshipType, string> = {
+  friend: 'Friend',
+  best_friend: 'Best Friend',
+  brother: 'Brother',
+  sister: 'Sister',
+  girlfriend: 'Girlfriend',
+  boyfriend: 'Boyfriend',
+  husband: 'Husband',
+  wife: 'Wife',
+};
+
+export const relationshipSmartReplies: Record<RelationshipType, string[]> = {
+  friend: ['Hey! What\'s up?', 'Haha nice!', 'Let\'s hang out!', 'That\'s crazy 😂'],
+  best_friend: ['YOOO!', 'No way 😂', 'Miss you bro!', 'We need to catch up!'],
+  brother: ['Hey bro!', 'Mom called lol', 'You coming home?', 'Need anything?'],
+  sister: ['Hey sis!', 'How are you?', 'Love you! 💖', 'Call me when free'],
+  girlfriend: ['Miss you ❤️', 'You look beautiful!', 'Can\'t wait to see you', 'Love you so much 😘'],
+  boyfriend: ['Miss you ❤️', 'Thinking of you', 'Can\'t wait to see you', 'Love you! 😘'],
+  husband: ['Coming home soon?', 'Love you ❤️', 'Dinner\'s ready!', 'Miss you darling'],
+  wife: ['Coming home soon?', 'Love you ❤️', 'What should we eat?', 'Miss you darling'],
+};
