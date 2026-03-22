@@ -302,15 +302,6 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setViewingProfile(otherUser); setShowProfile(true); }}>
               <User className="h-4 w-4" />
             </Button>
-                    <span className="flex gap-0.5">
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot" />
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.2s]" />
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.4s]" />
-                    </span>
-                  </span>
-                ) : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? `Last seen ${format(new Date(otherUser.last_seen), 'HH:mm')}` : 'Offline'}
-              </p>
-            </div>
 
             <Popover open={showRelSettings} onOpenChange={setShowRelSettings}>
               <PopoverTrigger asChild>
