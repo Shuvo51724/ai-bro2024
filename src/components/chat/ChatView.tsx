@@ -443,6 +443,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           </Button>
         </div>
       </div>
+      <ViewProfileDialog open={showProfile} onOpenChange={setShowProfile} profile={viewingProfile} />
     </div>
   );
 };
