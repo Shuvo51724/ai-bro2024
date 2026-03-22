@@ -95,7 +95,7 @@ const CreateGroupDialog = ({ open, onOpenChange, onGroupCreated }: CreateGroupDi
 
     await supabase.from('conversation_participants').insert(participants);
 
-    onGroupCreated(conv.id);
+    onGroupCreated(convId);
     onOpenChange(false);
     toast({ title: `Group "${groupName}" created!` });
     setLoading(false);
