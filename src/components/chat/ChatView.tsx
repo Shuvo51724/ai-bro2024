@@ -136,6 +136,12 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         scrollToBottom();
         if (msg.sender_id !== user.id) {
           supabase.from('messages').update({ status: 'seen' }).eq('id', msg.id);
+          // Show browser notification if tab is hidden
+          const senderName = participants.find(p => p.user_id === msg.sender_id)?.username || 'Someone';
+          showNotification(`${senderName}`, {
+            body: msg.message_type === 'text' ? (msg.content || '') : `Sent a ${msg.message_type}`,
+            tag: `msg-${conversationId}`,
+          });
         }
       })
       .on('postgres_changes', {
