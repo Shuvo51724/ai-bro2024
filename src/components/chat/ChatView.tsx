@@ -283,12 +283,25 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                 <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-card bg-online" />
               )}
             </div>
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 min-w-0 cursor-pointer" onClick={() => { setViewingProfile(otherUser); setShowProfile(true); }}>
               <p className="font-medium text-sm text-foreground">{otherUser?.username}</p>
               <p className="text-xs text-muted-foreground">
                 {isTyping ? (
                   <span className="text-typing flex items-center gap-1">
                     typing
+                    <span className="flex gap-0.5">
+                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot" />
+                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.2s]" />
+                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.4s]" />
+                    </span>
+                  </span>
+                ) : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? `Last seen ${format(new Date(otherUser.last_seen), 'HH:mm')}` : 'Offline'}
+              </p>
+            </div>
+
+            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setViewingProfile(otherUser); setShowProfile(true); }}>
+              <User className="h-4 w-4" />
+            </Button>
                     <span className="flex gap-0.5">
                       <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot" />
                       <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.2s]" />
