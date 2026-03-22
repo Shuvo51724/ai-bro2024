@@ -48,18 +48,24 @@ export type Database = {
         Row: {
           conversation_id: string
           id: string
+          is_hidden: boolean | null
+          is_locked: boolean | null
           joined_at: string
           user_id: string
         }
         Insert: {
           conversation_id: string
           id?: string
+          is_hidden?: boolean | null
+          is_locked?: boolean | null
           joined_at?: string
           user_id: string
         }
         Update: {
           conversation_id?: string
           id?: string
+          is_hidden?: boolean | null
+          is_locked?: boolean | null
           joined_at?: string
           user_id?: string
         }
@@ -151,8 +157,10 @@ export type Database = {
         Row: {
           avatar_url: string | null
           bio: string | null
+          chat_pin: string | null
           created_at: string
           id: string
+          is_banned: boolean | null
           is_online: boolean | null
           last_seen: string | null
           status: string | null
@@ -164,8 +172,10 @@ export type Database = {
         Insert: {
           avatar_url?: string | null
           bio?: string | null
+          chat_pin?: string | null
           created_at?: string
           id?: string
+          is_banned?: boolean | null
           is_online?: boolean | null
           last_seen?: string | null
           status?: string | null
@@ -177,8 +187,10 @@ export type Database = {
         Update: {
           avatar_url?: string | null
           bio?: string | null
+          chat_pin?: string | null
           created_at?: string
           id?: string
+          is_banned?: boolean | null
           is_online?: boolean | null
           last_seen?: string | null
           status?: string | null
