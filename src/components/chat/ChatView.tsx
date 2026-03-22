@@ -35,6 +35,7 @@ interface ParticipantProfile {
 const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { showNotification } = useNotifications();
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [otherUser, setOtherUser] = useState<Tables<'profiles'> | null>(null);
