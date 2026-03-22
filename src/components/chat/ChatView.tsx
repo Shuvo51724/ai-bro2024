@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useNotifications } from '@/hooks/useNotifications';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -34,6 +35,7 @@ interface ParticipantProfile {
 const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { showNotification } = useNotifications();
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [otherUser, setOtherUser] = useState<Tables<'profiles'> | null>(null);
@@ -134,6 +136,12 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         scrollToBottom();
         if (msg.sender_id !== user.id) {
           supabase.from('messages').update({ status: 'seen' }).eq('id', msg.id);
+          // Show browser notification if tab is hidden
+          const senderName = participants.find(p => p.user_id === msg.sender_id)?.username || 'Someone';
+          showNotification(`${senderName}`, {
+            body: msg.message_type === 'text' ? (msg.content || '') : `Sent a ${msg.message_type}`,
+            tag: `msg-${conversationId}`,
+          });
         }
       })
       .on('postgres_changes', {
@@ -162,7 +170,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       supabase.removeChannel(channel);
       supabase.removeChannel(typingChannel);
     };
-  }, [conversationId, user, scrollToBottom]);
+  }, [conversationId, user, scrollToBottom, showNotification, participants]);
 
   const sendMessage = async (content: string, type: 'text' | 'image' | 'file' = 'text', fileUrl?: string, fileName?: string) => {
     if (!user || (!content.trim() && type === 'text')) return;
