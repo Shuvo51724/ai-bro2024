@@ -43,6 +43,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const [isGroup, setIsGroup] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [participants, setParticipants] = useState<ParticipantProfile[]>([]);
+  const [showProfile, setShowProfile] = useState(false);
+  const [viewingProfile, setViewingProfile] = useState<Tables<'profiles'> | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
