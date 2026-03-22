@@ -7,90 +7,144 @@ import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { Users, MessageCircle, Activity, Shield, ArrowLeft } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
+import { Users, MessageCircle, Activity, Shield, ArrowLeft, Ban, Eye, Search, UserCog, Lock, Unlock } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { useToast } from '@/hooks/use-toast';
 import type { Tables } from '@/integrations/supabase/types';
+import { format } from 'date-fns';
 
 type Profile = Tables<'profiles'>;
 
 const Admin = () => {
   const { isAdmin, isLoading } = useAuth();
-  const [users, setUsers] = useState<Profile[]>([]);
+  const { toast } = useToast();
+  const [users, setUsers] = useState<(Profile & { is_banned?: boolean })[]>([]);
   const [stats, setStats] = useState({ users: 0, messages: 0, conversations: 0, stories: 0 });
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedUser, setSelectedUser] = useState<(Profile & { is_banned?: boolean }) | null>(null);
+  const [showUserDialog, setShowUserDialog] = useState(false);
+  const [showBanConfirm, setShowBanConfirm] = useState(false);
 
   useEffect(() => {
     if (!isAdmin) return;
-
-    const fetchData = async () => {
-      const { data: profiles } = await supabase.from('profiles').select('*').order('created_at', { ascending: false });
-      setUsers(profiles || []);
-
-      const { count: userCount } = await supabase.from('profiles').select('id', { count: 'exact', head: true });
-      const { count: msgCount } = await supabase.from('messages').select('id', { count: 'exact', head: true });
-      const { count: convCount } = await supabase.from('conversations').select('id', { count: 'exact', head: true });
-      const { count: storyCount } = await supabase.from('stories').select('id', { count: 'exact', head: true });
-
-      setStats({
-        users: userCount || 0,
-        messages: msgCount || 0,
-        conversations: convCount || 0,
-        stories: storyCount || 0,
-      });
-    };
-
     fetchData();
   }, [isAdmin]);
+
+  const fetchData = async () => {
+    const { data: profiles } = await supabase.from('profiles').select('*').order('created_at', { ascending: false });
+    setUsers((profiles as any[]) || []);
+
+    const { count: userCount } = await supabase.from('profiles').select('id', { count: 'exact', head: true });
+    const { count: msgCount } = await supabase.from('messages').select('id', { count: 'exact', head: true });
+    const { count: convCount } = await supabase.from('conversations').select('id', { count: 'exact', head: true });
+    const { count: storyCount } = await supabase.from('stories').select('id', { count: 'exact', head: true });
+
+    setStats({
+      users: userCount || 0,
+      messages: msgCount || 0,
+      conversations: convCount || 0,
+      stories: storyCount || 0,
+    });
+  };
+
+  const toggleBan = async (user: Profile & { is_banned?: boolean }) => {
+    const newBanned = !user.is_banned;
+    const { error } = await supabase
+      .from('profiles')
+      .update({ is_banned: newBanned } as any)
+      .eq('user_id', user.user_id);
+
+    if (error) {
+      toast({ title: 'Error', description: error.message, variant: 'destructive' });
+      return;
+    }
+
+    toast({ title: newBanned ? 'User banned' : 'User unbanned' });
+    setShowBanConfirm(false);
+    setShowUserDialog(false);
+    fetchData();
+  };
 
   if (isLoading) return <div className="flex h-screen items-center justify-center"><p>Loading...</p></div>;
   if (!isAdmin) return <Navigate to="/" />;
 
+  const filtered = users.filter(u =>
+    u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    u.unique_id.toLowerCase().includes(searchQuery.toLowerCase())
+  );
+
+  const onlineCount = users.filter(u => u.is_online).length;
+  const bannedCount = users.filter(u => u.is_banned).length;
+
   return (
-    <div className="min-h-screen bg-background p-4 md:p-8">
-      <div className="mx-auto max-w-6xl">
-        <div className="flex items-center gap-3 mb-8">
+    <div className="min-h-screen bg-background">
+      {/* Header */}
+      <div className="border-b border-border bg-card sticky top-0 z-10">
+        <div className="mx-auto max-w-6xl flex items-center gap-3 p-4">
           <Link to="/">
             <Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button>
           </Link>
-          <div>
-            <h1 className="text-2xl font-bold font-display text-foreground flex items-center gap-2">
-              <Shield className="h-6 w-6 text-primary" /> Admin Dashboard
+          <div className="flex-1">
+            <h1 className="text-xl font-bold font-display text-foreground flex items-center gap-2">
+              <Shield className="h-5 w-5 text-primary" /> Admin Dashboard
             </h1>
-            <p className="text-sm text-muted-foreground">Manage your ChatVibe platform</p>
+            <p className="text-xs text-muted-foreground">Manage your ChatVibe platform</p>
           </div>
         </div>
+      </div>
 
+      <div className="mx-auto max-w-6xl p-4 space-y-6">
         {/* Stats */}
-        <div className="grid gap-4 md:grid-cols-4 mb-8">
+        <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
           {[
-            { label: 'Total Users', value: stats.users, icon: Users, color: 'text-primary' },
+            { label: 'Total Users', value: stats.users, icon: Users, color: 'text-primary', sub: `${onlineCount} online` },
             { label: 'Messages', value: stats.messages, icon: MessageCircle, color: 'text-online' },
             { label: 'Conversations', value: stats.conversations, icon: Activity, color: 'text-typing' },
-            { label: 'Active Stories', value: stats.stories, icon: Activity, color: 'text-destructive' },
+            { label: 'Banned', value: bannedCount, icon: Ban, color: 'text-destructive' },
           ].map((stat) => (
             <Card key={stat.label} className="bg-card border-border">
-              <CardContent className="p-6">
+              <CardContent className="p-4">
                 <div className="flex items-center justify-between">
                   <div>
-                    <p className="text-sm text-muted-foreground">{stat.label}</p>
-                    <p className="text-3xl font-bold font-display text-foreground">{stat.value}</p>
+                    <p className="text-xs text-muted-foreground">{stat.label}</p>
+                    <p className="text-2xl font-bold font-display text-foreground">{stat.value}</p>
+                    {stat.sub && <p className="text-[10px] text-muted-foreground">{stat.sub}</p>}
                   </div>
-                  <stat.icon className={`h-8 w-8 ${stat.color} opacity-50`} />
+                  <stat.icon className={`h-6 w-6 ${stat.color} opacity-40`} />
                 </div>
               </CardContent>
             </Card>
           ))}
         </div>
 
-        {/* User list */}
+        {/* User Management */}
         <Card className="bg-card border-border">
-          <CardHeader>
-            <CardTitle className="font-display">All Users</CardTitle>
+          <CardHeader className="pb-3">
+            <div className="flex items-center justify-between">
+              <CardTitle className="font-display text-base">User Management</CardTitle>
+              <div className="relative w-64">
+                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  placeholder="Search users..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-9 h-8 text-sm bg-secondary/50 border-0"
+                />
+              </div>
+            </div>
           </CardHeader>
           <CardContent>
             <ScrollArea className="h-[500px]">
-              <div className="space-y-3">
-                {users.map((u) => (
-                  <div key={u.id} className="flex items-center justify-between rounded-lg bg-secondary/30 p-4">
+              <div className="space-y-2">
+                {filtered.map((u) => (
+                  <div
+                    key={u.id}
+                    className="flex items-center justify-between rounded-lg bg-secondary/20 p-3 hover:bg-secondary/40 transition-colors cursor-pointer"
+                    onClick={() => { setSelectedUser(u); setShowUserDialog(true); }}
+                  >
                     <div className="flex items-center gap-3">
                       <div className="relative">
                         <Avatar className="h-10 w-10">
@@ -104,14 +158,20 @@ const Admin = () => {
                         )}
                       </div>
                       <div>
-                        <p className="font-medium text-sm text-foreground">{u.username}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-medium text-sm text-foreground">{u.username}</p>
+                          {u.is_banned && (
+                            <Badge variant="destructive" className="text-[10px] h-4 px-1.5">Banned</Badge>
+                          )}
+                        </div>
                         <p className="text-xs text-muted-foreground font-mono">{u.unique_id}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Badge variant={u.is_online ? 'default' : 'secondary'} className="text-xs">
+                      <Badge variant={u.is_online ? 'default' : 'secondary'} className="text-[10px]">
                         {u.is_online ? 'Online' : 'Offline'}
                       </Badge>
+                      <UserCog className="h-4 w-4 text-muted-foreground" />
                     </div>
                   </div>
                 ))}
@@ -120,6 +180,99 @@ const Admin = () => {
           </CardContent>
         </Card>
       </div>
+
+      {/* User Detail Dialog */}
+      <Dialog open={showUserDialog} onOpenChange={setShowUserDialog}>
+        <DialogContent className="sm:max-w-md bg-card">
+          <DialogHeader>
+            <DialogTitle className="font-display">User Details</DialogTitle>
+          </DialogHeader>
+          {selectedUser && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-4">
+                <Avatar className="h-16 w-16">
+                  <AvatarImage src={selectedUser.avatar_url || ''} />
+                  <AvatarFallback className="bg-primary/20 text-primary text-xl">
+                    {selectedUser.username.charAt(0).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+                <div>
+                  <h3 className="font-semibold text-foreground">{selectedUser.username}</h3>
+                  <p className="text-xs text-muted-foreground font-mono">{selectedUser.unique_id}</p>
+                  <p className="text-xs text-muted-foreground">User ID: {selectedUser.user_id.slice(0, 8)}...</p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg bg-secondary/30 p-3">
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Status</p>
+                  <p className="text-sm text-foreground mt-0.5">{selectedUser.status || 'No status'}</p>
+                </div>
+                <div className="rounded-lg bg-secondary/30 p-3">
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Online</p>
+                  <p className="text-sm text-foreground mt-0.5">{selectedUser.is_online ? 'Yes' : 'No'}</p>
+                </div>
+                <div className="rounded-lg bg-secondary/30 p-3">
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Joined</p>
+                  <p className="text-sm text-foreground mt-0.5">{format(new Date(selectedUser.created_at), 'MMM d, yyyy')}</p>
+                </div>
+                <div className="rounded-lg bg-secondary/30 p-3">
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Last Seen</p>
+                  <p className="text-sm text-foreground mt-0.5">
+                    {selectedUser.last_seen ? format(new Date(selectedUser.last_seen), 'MMM d, HH:mm') : 'Never'}
+                  </p>
+                </div>
+              </div>
+
+              {selectedUser.bio && (
+                <div className="rounded-lg bg-secondary/30 p-3">
+                  <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Bio</p>
+                  <p className="text-sm text-foreground mt-0.5">{selectedUser.bio}</p>
+                </div>
+              )}
+
+              <div className="flex gap-2 pt-2">
+                <Button
+                  variant={selectedUser.is_banned ? 'default' : 'destructive'}
+                  className="flex-1"
+                  onClick={() => setShowBanConfirm(true)}
+                >
+                  {selectedUser.is_banned ? (
+                    <><Unlock className="h-4 w-4 mr-1" /> Unban User</>
+                  ) : (
+                    <><Ban className="h-4 w-4 mr-1" /> Ban User</>
+                  )}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Ban Confirmation */}
+      <Dialog open={showBanConfirm} onOpenChange={setShowBanConfirm}>
+        <DialogContent className="sm:max-w-sm bg-card">
+          <DialogHeader>
+            <DialogTitle className="font-display">
+              {selectedUser?.is_banned ? 'Unban User?' : 'Ban User?'}
+            </DialogTitle>
+            <DialogDescription>
+              {selectedUser?.is_banned
+                ? `Are you sure you want to unban ${selectedUser?.username}?`
+                : `Are you sure you want to ban ${selectedUser?.username}? They won't be able to use the platform.`}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setShowBanConfirm(false)}>Cancel</Button>
+            <Button
+              variant={selectedUser?.is_banned ? 'default' : 'destructive'}
+              onClick={() => selectedUser && toggleBan(selectedUser)}
+            >
+              {selectedUser?.is_banned ? 'Unban' : 'Ban'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };
