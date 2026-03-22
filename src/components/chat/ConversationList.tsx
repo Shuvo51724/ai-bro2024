@@ -4,17 +4,21 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Plus, Settings, Moon, Sun, LogOut } from 'lucide-react';
+import { Search, Plus, Moon, Sun, LogOut, Users } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { formatDistanceToNow } from 'date-fns';
 import SearchUsersDialog from './SearchUsersDialog';
+import CreateGroupDialog from './CreateGroupDialog';
 import UserProfileSheet from './UserProfileSheet';
 
 interface ConversationItem {
   id: string;
-  otherUser: {
+  type: 'direct' | 'group';
+  name?: string | null;
+  avatarUrl?: string | null;
+  otherUser?: {
     user_id: string;
     username: string;
     avatar_url: string | null;
@@ -22,6 +26,7 @@ interface ConversationItem {
     last_seen: string | null;
     unique_id: string;
   };
+  participantNames?: string[];
   lastMessage?: {
     content: string | null;
     created_at: string;
@@ -40,6 +45,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const [showGroup, setShowGroup] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
 
   const fetchConversations = async () => {
@@ -53,25 +59,27 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     if (!participations?.length) return;
 
     const convIds = participations.map(p => p.conversation_id);
-
     const items: ConversationItem[] = [];
 
+    // Fetch conversation metadata
+    const { data: convos } = await supabase
+      .from('conversations')
+      .select('id, type, name, avatar_url')
+      .in('id', convIds);
+
+    const convoMap = new Map((convos || []).map(c => [c.id, c]));
+
     for (const convId of convIds) {
+      const convo = convoMap.get(convId);
+      const isGroup = convo?.type === 'group';
+
       const { data: otherParticipants } = await supabase
         .from('conversation_participants')
         .select('user_id')
         .eq('conversation_id', convId)
         .neq('user_id', user.id);
 
-      if (!otherParticipants?.length) continue;
-
-      const otherUserId = otherParticipants[0].user_id;
-
-      const { data: otherProfile } = await supabase
-        .from('profiles')
-        .select('user_id, username, avatar_url, is_online, last_seen, unique_id')
-        .eq('user_id', otherUserId)
-        .single();
+      if (!otherParticipants?.length && !isGroup) continue;
 
       const { data: lastMsg } = await supabase
         .from('messages')
@@ -81,12 +89,38 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         .limit(1)
         .single();
 
-      if (otherProfile) {
+      if (isGroup) {
+        // Get participant names for group display
+        const otherIds = (otherParticipants || []).map(p => p.user_id);
+        const { data: profiles } = await supabase
+          .from('profiles')
+          .select('username')
+          .in('user_id', otherIds);
+
         items.push({
           id: convId,
-          otherUser: otherProfile,
+          type: 'group',
+          name: convo?.name,
+          avatarUrl: convo?.avatar_url,
+          participantNames: (profiles || []).map(p => p.username),
           lastMessage: lastMsg || undefined,
         });
+      } else {
+        const otherUserId = otherParticipants![0].user_id;
+        const { data: otherProfile } = await supabase
+          .from('profiles')
+          .select('user_id, username, avatar_url, is_online, last_seen, unique_id')
+          .eq('user_id', otherUserId)
+          .single();
+
+        if (otherProfile) {
+          items.push({
+            id: convId,
+            type: 'direct',
+            otherUser: otherProfile,
+            lastMessage: lastMsg || undefined,
+          });
+        }
       }
     }
 
@@ -112,8 +146,13 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     return () => { supabase.removeChannel(channel); };
   }, [user]);
 
+  const getDisplayName = (conv: ConversationItem) => {
+    if (conv.type === 'group') return conv.name || 'Group Chat';
+    return conv.otherUser?.username || 'Unknown';
+  };
+
   const filtered = conversations.filter(c =>
-    c.otherUser.username.toLowerCase().includes(searchQuery.toLowerCase())
+    getDisplayName(c).toLowerCase().includes(searchQuery.toLowerCase())
   );
 
   return (
@@ -135,6 +174,9 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         <div className="flex items-center gap-1">
           <Button variant="ghost" size="icon" onClick={toggleTheme} className="h-8 w-8">
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </Button>
+          <Button variant="ghost" size="icon" onClick={() => setShowGroup(true)} className="h-8 w-8" title="Create group">
+            <Users className="h-4 w-4" />
           </Button>
           <Button variant="ghost" size="icon" onClick={() => setShowSearch(true)} className="h-8 w-8">
             <Plus className="h-4 w-4" />
@@ -171,20 +213,28 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
               )}
             >
               <div className="relative">
-                <Avatar className="h-12 w-12">
-                  <AvatarImage src={conv.otherUser.avatar_url || ''} />
-                  <AvatarFallback className="bg-secondary text-secondary-foreground">
-                    {conv.otherUser.username.charAt(0).toUpperCase()}
-                  </AvatarFallback>
-                </Avatar>
-                {conv.otherUser.is_online && (
-                  <span className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-card bg-online" />
+                {conv.type === 'group' ? (
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/20">
+                    <Users className="h-5 w-5 text-primary" />
+                  </div>
+                ) : (
+                  <>
+                    <Avatar className="h-12 w-12">
+                      <AvatarImage src={conv.otherUser?.avatar_url || ''} />
+                      <AvatarFallback className="bg-secondary text-secondary-foreground">
+                        {conv.otherUser?.username.charAt(0).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    {conv.otherUser?.is_online && (
+                      <span className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-card bg-online" />
+                    )}
+                  </>
                 )}
               </div>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between">
                   <p className="font-medium text-sm text-foreground truncate">
-                    {conv.otherUser.username}
+                    {getDisplayName(conv)}
                   </p>
                   {conv.lastMessage && (
                     <span className="text-[10px] text-muted-foreground whitespace-nowrap">
@@ -193,7 +243,9 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground truncate mt-0.5">
-                  {conv.lastMessage?.content || 'No messages yet'}
+                  {conv.type === 'group' && conv.participantNames
+                    ? conv.participantNames.slice(0, 3).join(', ') + (conv.participantNames.length > 3 ? '...' : '')
+                    : conv.lastMessage?.content || 'No messages yet'}
                 </p>
               </div>
             </button>
@@ -210,6 +262,10 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
       </ScrollArea>
 
       <SearchUsersDialog open={showSearch} onOpenChange={setShowSearch} onConversationCreated={(id) => {
+        onSelectConversation(id);
+        fetchConversations();
+      }} />
+      <CreateGroupDialog open={showGroup} onOpenChange={setShowGroup} onGroupCreated={(id) => {
         onSelectConversation(id);
         fetchConversations();
       }} />
