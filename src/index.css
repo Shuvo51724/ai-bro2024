@@ -2,95 +2,140 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Definition of the design system. All colors, gradients, fonts, etc should be defined here. 
-All colors MUST be HSL.
-*/
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-
+    --background: 220 20% 97%;
+    --foreground: 220 20% 10%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-
+    --card-foreground: 220 20% 10%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 220 20% 10%;
+    --primary: 262 83% 58%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 220 14% 92%;
+    --secondary-foreground: 220 20% 10%;
+    --muted: 220 14% 95%;
+    --muted-foreground: 220 10% 46%;
+    --accent: 262 83% 95%;
+    --accent-foreground: 262 83% 30%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 14% 90%;
+    --input: 220 14% 90%;
+    --ring: 262 83% 58%;
+    --radius: 0.75rem;
 
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 220 20% 10%;
+    --sidebar-primary: 262 83% 58%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 262 83% 95%;
+    --sidebar-accent-foreground: 262 83% 30%;
+    --sidebar-border: 220 14% 92%;
+    --sidebar-ring: 262 83% 58%;
 
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
+    /* Relationship theme tokens */
+    --chat-bg: 220 20% 97%;
+    --chat-bubble-sent: 262 83% 58%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+    --chat-bubble-received: 220 14% 92%;
+    --chat-bubble-received-fg: 220 20% 10%;
 
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
-
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
-
-    --radius: 0.5rem;
-
-    --sidebar-background: 0 0% 98%;
-
-    --sidebar-foreground: 240 5.3% 26.1%;
-
-    --sidebar-primary: 240 5.9% 10%;
-
-    --sidebar-primary-foreground: 0 0% 98%;
-
-    --sidebar-accent: 240 4.8% 95.9%;
-
-    --sidebar-accent-foreground: 240 5.9% 10%;
-
-    --sidebar-border: 220 13% 91%;
-
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    /* Status colors */
+    --online: 142 71% 45%;
+    --offline: 220 10% 60%;
+    --typing: 45 93% 47%;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
-
-    --destructive: 0 62.8% 30.6%;
+    --background: 224 30% 8%;
+    --foreground: 210 20% 95%;
+    --card: 224 25% 12%;
+    --card-foreground: 210 20% 95%;
+    --popover: 224 25% 12%;
+    --popover-foreground: 210 20% 95%;
+    --primary: 262 83% 58%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 224 20% 18%;
+    --secondary-foreground: 210 20% 95%;
+    --muted: 224 20% 16%;
+    --muted-foreground: 220 10% 55%;
+    --accent: 262 50% 20%;
+    --accent-foreground: 262 83% 80%;
+    --destructive: 0 62% 30%;
     --destructive-foreground: 210 40% 98%;
+    --border: 224 20% 18%;
+    --input: 224 20% 18%;
+    --ring: 262 83% 58%;
 
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212.7 26.8% 83.9%;
-    --sidebar-background: 240 5.9% 10%;
-    --sidebar-foreground: 240 4.8% 95.9%;
-    --sidebar-primary: 224.3 76.3% 48%;
+    --sidebar-background: 224 25% 10%;
+    --sidebar-foreground: 210 20% 95%;
+    --sidebar-primary: 262 83% 58%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 240 3.7% 15.9%;
-    --sidebar-accent-foreground: 240 4.8% 95.9%;
-    --sidebar-border: 240 3.7% 15.9%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-accent: 262 50% 18%;
+    --sidebar-accent-foreground: 262 83% 80%;
+    --sidebar-border: 224 20% 16%;
+    --sidebar-ring: 262 83% 58%;
+
+    --chat-bg: 224 30% 8%;
+    --chat-bubble-sent: 262 83% 58%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+    --chat-bubble-received: 224 25% 16%;
+    --chat-bubble-received-fg: 210 20% 95%;
+
+    --online: 142 71% 45%;
+    --offline: 220 10% 40%;
+    --typing: 45 93% 47%;
+  }
+
+  /* Relationship themes - dark mode */
+  .dark .theme-friend {
+    --chat-bubble-sent: 217 91% 50%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+  }
+  .dark .theme-best-friend {
+    --chat-bubble-sent: 280 70% 55%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+  }
+  .dark .theme-girlfriend, .dark .theme-boyfriend {
+    --chat-bubble-sent: 340 82% 52%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+    --chat-bg: 340 30% 8%;
+  }
+  .dark .theme-brother, .dark .theme-sister {
+    --chat-bubble-sent: 160 70% 40%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+  }
+  .dark .theme-husband, .dark .theme-wife {
+    --chat-bubble-sent: 36 80% 45%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+    --chat-bg: 36 20% 8%;
+  }
+
+  /* Relationship themes - light mode */
+  .theme-friend {
+    --chat-bubble-sent: 217 91% 50%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+  }
+  .theme-best-friend {
+    --chat-bubble-sent: 280 70% 55%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+  }
+  .theme-girlfriend, .theme-boyfriend {
+    --chat-bubble-sent: 340 82% 52%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+    --chat-bg: 340 90% 97%;
+  }
+  .theme-brother, .theme-sister {
+    --chat-bubble-sent: 160 70% 40%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+  }
+  .theme-husband, .theme-wife {
+    --chat-bubble-sent: 36 80% 45%;
+    --chat-bubble-sent-fg: 0 0% 100%;
+    --chat-bg: 36 90% 97%;
   }
 }
 
@@ -98,8 +143,27 @@ All colors MUST be HSL.
   * {
     @apply border-border;
   }
-
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+    font-family: 'Inter', sans-serif;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Space Grotesk', sans-serif;
+  }
+}
+
+/* Custom scrollbar */
+@layer utilities {
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 4px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    @apply bg-muted-foreground/20 rounded-full;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+    @apply bg-muted-foreground/40;
   }
 }
