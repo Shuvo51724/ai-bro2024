@@ -102,8 +102,8 @@ const SearchUsersDialog = ({ open, onOpenChange, onConversationCreated }: Search
     }
 
     await supabase.from('conversation_participants').insert([
-      { conversation_id: conv.id, user_id: user.id },
-      { conversation_id: conv.id, user_id: otherUserId },
+      { conversation_id: convId, user_id: user.id },
+      { conversation_id: convId, user_id: otherUserId },
     ]);
 
     // Add contact
@@ -113,7 +113,7 @@ const SearchUsersDialog = ({ open, onOpenChange, onConversationCreated }: Search
       relationship: selectedRelationship,
     }, { onConflict: 'user_id,contact_id' });
 
-    onConversationCreated(conv.id);
+    onConversationCreated(convId);
     onOpenChange(false);
     toast({ title: 'Conversation started!' });
   };
