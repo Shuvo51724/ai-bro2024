@@ -170,7 +170,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       supabase.removeChannel(channel);
       supabase.removeChannel(typingChannel);
     };
-  }, [conversationId, user, scrollToBottom]);
+  }, [conversationId, user, scrollToBottom, showNotification, participants]);
 
   const sendMessage = async (content: string, type: 'text' | 'image' | 'file' = 'text', fileUrl?: string, fileName?: string) => {
     if (!user || (!content.trim() && type === 'text')) return;
