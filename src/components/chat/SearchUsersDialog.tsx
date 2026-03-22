@@ -90,21 +90,20 @@ const SearchUsersDialog = ({ open, onOpenChange, onConversationCreated }: Search
       }
     }
 
-    // Create new conversation
-    const { data: conv, error: convError } = await supabase
+    // Create new conversation — generate ID client-side to avoid SELECT policy issue
+    const convId = crypto.randomUUID();
+    const { error: convError } = await supabase
       .from('conversations')
-      .insert({ type: 'direct' })
-      .select()
-      .single();
+      .insert({ id: convId, type: 'direct' });
 
-    if (convError || !conv) {
+    if (convError) {
       toast({ title: 'Error', description: 'Could not create conversation', variant: 'destructive' });
       return;
     }
 
     await supabase.from('conversation_participants').insert([
-      { conversation_id: conv.id, user_id: user.id },
-      { conversation_id: conv.id, user_id: otherUserId },
+      { conversation_id: convId, user_id: user.id },
+      { conversation_id: convId, user_id: otherUserId },
     ]);
 
     // Add contact
@@ -114,7 +113,7 @@ const SearchUsersDialog = ({ open, onOpenChange, onConversationCreated }: Search
       relationship: selectedRelationship,
     }, { onConflict: 'user_id,contact_id' });
 
-    onConversationCreated(conv.id);
+    onConversationCreated(convId);
     onOpenChange(false);
     toast({ title: 'Conversation started!' });
   };

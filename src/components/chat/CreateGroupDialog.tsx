@@ -77,26 +77,25 @@ const CreateGroupDialog = ({ open, onOpenChange, onGroupCreated }: CreateGroupDi
     if (!user || selected.length < 2 || !groupName.trim()) return;
     setLoading(true);
 
-    const { data: conv, error } = await supabase
+    const convId = crypto.randomUUID();
+    const { error } = await supabase
       .from('conversations')
-      .insert({ type: 'group' as const, name: groupName.trim() })
-      .select()
-      .single();
+      .insert({ id: convId, type: 'group' as const, name: groupName.trim() });
 
-    if (error || !conv) {
+    if (error) {
       toast({ title: 'Error', description: 'Could not create group', variant: 'destructive' });
       setLoading(false);
       return;
     }
 
     const participants = [
-      { conversation_id: conv.id, user_id: user.id },
-      ...selected.map(u => ({ conversation_id: conv.id, user_id: u.user_id })),
+      { conversation_id: convId, user_id: user.id },
+      ...selected.map(u => ({ conversation_id: convId, user_id: u.user_id })),
     ];
 
     await supabase.from('conversation_participants').insert(participants);
 
-    onGroupCreated(conv.id);
+    onGroupCreated(convId);
     onOpenChange(false);
     toast({ title: `Group "${groupName}" created!` });
     setLoading(false);
