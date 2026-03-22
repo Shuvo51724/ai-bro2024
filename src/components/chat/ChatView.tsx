@@ -5,12 +5,13 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Send, Paperclip, ArrowLeft, Check, CheckCheck, Settings2, Users } from 'lucide-react';
+import { Send, Paperclip, ArrowLeft, Check, CheckCheck, Settings2, Users, User } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies, relationshipLabels } from '@/lib/relationship-themes';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import ViewProfileDialog from './ViewProfileDialog';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
 
