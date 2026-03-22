@@ -2,21 +2,21 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNotifications } from '@/hooks/useNotifications';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Send, Paperclip, ArrowLeft, Check, CheckCheck, Settings2, Users, User } from 'lucide-react';
+import { Send, Paperclip, X, Reply } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { format } from 'date-fns';
-import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies, relationshipLabels } from '@/lib/relationship-themes';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies } from '@/lib/relationship-themes';
+import { AnimatePresence } from 'framer-motion';
+import { compressImage } from '@/lib/image-utils';
+import ChatHeader from './ChatHeader';
+import MessageBubble, { type ChatMessage } from './MessageBubble';
+import MentionAutocomplete from './MentionAutocomplete';
 import ViewProfileDialog from './ViewProfileDialog';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
 
-type Message = Tables<'messages'>;
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
 interface ChatViewProps {
@@ -32,12 +32,21 @@ interface ParticipantProfile {
   last_seen: string | null;
 }
 
+interface SeenRecord {
+  message_id: string;
+  user_id: string;
+}
+
 const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const { showNotification } = useNotifications();
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [deletedForMe, setDeletedForMe] = useState<Set<string>>(new Set());
+  const [seenRecords, setSeenRecords] = useState<SeenRecord[]>([]);
   const [newMessage, setNewMessage] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
+  const [showMentions, setShowMentions] = useState(false);
   const [otherUser, setOtherUser] = useState<Tables<'profiles'> | null>(null);
   const [relationship, setRelationship] = useState<RelationshipType>('friend');
   const [isTyping, setIsTyping] = useState(false);
@@ -47,9 +56,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const [participants, setParticipants] = useState<ParticipantProfile[]>([]);
   const [showProfile, setShowProfile] = useState(false);
   const [viewingProfile, setViewingProfile] = useState<Tables<'profiles'> | null>(null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const scrollToBottom = useCallback(() => {
     setTimeout(() => {
@@ -57,11 +68,19 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     }, 100);
   }, []);
 
+  const scrollToMessage = useCallback((msgId: string) => {
+    const el = document.getElementById(`msg-${msgId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.add('ring-2', 'ring-primary/50', 'rounded-2xl');
+      setTimeout(() => el.classList.remove('ring-2', 'ring-primary/50', 'rounded-2xl'), 2000);
+    }
+  }, []);
+
   useEffect(() => {
     if (!user || !conversationId) return;
 
     const fetchData = async () => {
-      // Get conversation type
       const { data: convo } = await supabase
         .from('conversations')
         .select('type, name, avatar_url')
@@ -72,7 +91,6 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       setIsGroup(convIsGroup);
       setGroupName(convo?.name || 'Group Chat');
 
-      // Get other participants
       const { data: parts } = await supabase
         .from('conversation_participants')
         .select('user_id')
@@ -90,7 +108,6 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           setParticipants(profiles);
           if (!convIsGroup && profiles.length === 1) {
             setOtherUser(profiles[0]);
-            // Get relationship
             const { data: contact } = await supabase
               .from('contacts')
               .select('relationship')
@@ -102,22 +119,48 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         }
       }
 
-      // Get messages
+      // Messages
       const { data: msgs } = await supabase
         .from('messages')
-        .select('*')
+        .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
         .eq('conversation_id', conversationId)
         .order('created_at', { ascending: true });
-      setMessages(msgs || []);
+      setMessages((msgs || []) as ChatMessage[]);
       scrollToBottom();
 
+      // Load deleted-for-me
+      const { data: myDeletions } = await supabase
+        .from('message_deletions')
+        .select('message_id')
+        .eq('user_id', user.id);
+      if (myDeletions) {
+        setDeletedForMe(new Set(myDeletions.map(d => d.message_id)));
+      }
+
+      // Load seen records
+      const msgIds = (msgs || []).map(m => m.id);
+      if (msgIds.length > 0) {
+        const { data: seen } = await supabase
+          .from('message_seen_by')
+          .select('message_id, user_id')
+          .in('message_id', msgIds);
+        setSeenRecords(seen || []);
+      }
+
       // Mark messages as seen
-      await supabase
-        .from('messages')
-        .update({ status: 'seen' })
-        .eq('conversation_id', conversationId)
-        .neq('sender_id', user.id)
-        .neq('status', 'seen');
+      const unseenMsgs = (msgs || []).filter(m => m.sender_id !== user.id && m.status !== 'seen');
+      if (unseenMsgs.length > 0) {
+        await supabase
+          .from('messages')
+          .update({ status: 'seen' })
+          .eq('conversation_id', conversationId)
+          .neq('sender_id', user.id)
+          .neq('status', 'seen');
+
+        // Insert seen_by records
+        const seenInserts = unseenMsgs.map(m => ({ message_id: m.id, user_id: user.id }));
+        await supabase.from('message_seen_by').upsert(seenInserts, { onConflict: 'message_id,user_id' });
+      }
     };
 
     fetchData();
@@ -131,14 +174,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         table: 'messages',
         filter: `conversation_id=eq.${conversationId}`,
       }, (payload) => {
-        const msg = payload.new as Message;
+        const msg = payload.new as ChatMessage;
         setMessages(prev => [...prev, msg]);
         scrollToBottom();
         if (msg.sender_id !== user.id) {
           supabase.from('messages').update({ status: 'seen' }).eq('id', msg.id);
-          // Show browser notification if tab is hidden
+          supabase.from('message_seen_by').upsert(
+            { message_id: msg.id, user_id: user.id },
+            { onConflict: 'message_id,user_id' }
+          );
           const senderName = participants.find(p => p.user_id === msg.sender_id)?.username || 'Someone';
-          showNotification(`${senderName}`, {
+          showNotification(senderName, {
             body: msg.message_type === 'text' ? (msg.content || '') : `Sent a ${msg.message_type}`,
             tag: `msg-${conversationId}`,
           });
@@ -150,8 +196,21 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         table: 'messages',
         filter: `conversation_id=eq.${conversationId}`,
       }, (payload) => {
-        const updated = payload.new as Message;
+        const updated = payload.new as ChatMessage;
         setMessages(prev => prev.map(m => m.id === updated.id ? updated : m));
+      })
+      .subscribe();
+
+    // Seen_by realtime
+    const seenChannel = supabase
+      .channel(`seen-${conversationId}`)
+      .on('postgres_changes', {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'message_seen_by',
+      }, (payload) => {
+        const rec = payload.new as SeenRecord;
+        setSeenRecords(prev => [...prev, rec]);
       })
       .subscribe();
 
@@ -168,6 +227,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
     return () => {
       supabase.removeChannel(channel);
+      supabase.removeChannel(seenChannel);
       supabase.removeChannel(typingChannel);
     };
   }, [conversationId, user, scrollToBottom, showNotification, participants]);
@@ -182,10 +242,12 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       message_type: type,
       file_url: fileUrl,
       file_name: fileName,
+      reply_to: replyTo?.id || null,
     });
 
     await supabase.from('conversations').update({ updated_at: new Date().toISOString() }).eq('id', conversationId);
     setNewMessage('');
+    setReplyTo(null);
   };
 
   const handleTyping = () => {
@@ -199,8 +261,14 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !user) return;
-    const path = `${user.id}/${Date.now()}-${file.name}`;
-    const { error } = await supabase.storage.from('message-attachments').upload(path, file);
+
+    let uploadFile = file;
+    if (file.type.startsWith('image/')) {
+      uploadFile = await compressImage(file);
+    }
+
+    const path = `${user.id}/${Date.now()}-${uploadFile.name}`;
+    const { error } = await supabase.storage.from('message-attachments').upload(path, uploadFile);
     if (error) {
       toast({ title: 'Upload failed', description: error.message, variant: 'destructive' });
       return;
@@ -208,6 +276,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     const { data: { publicUrl } } = supabase.storage.from('message-attachments').getPublicUrl(path);
     const isImage = file.type.startsWith('image/');
     await sendMessage(file.name, isImage ? 'image' : 'file', publicUrl, file.name);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleUnsend = async (msgId: string) => {
+    await supabase.from('messages').update({ is_deleted: true, content: null, file_url: null, file_name: null }).eq('id', msgId);
+  };
+
+  const handleDeleteForMe = async (msgId: string) => {
+    if (!user) return;
+    await supabase.from('message_deletions').insert({ message_id: msgId, user_id: user.id });
+    setDeletedForMe(prev => new Set(prev).add(msgId));
   };
 
   const updateRelationship = async (newRel: RelationshipType) => {
@@ -221,172 +300,114 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     setShowRelSettings(false);
   };
 
+  const handleMentionSelect = (username: string) => {
+    const before = newMessage.slice(0, cursorPos);
+    const after = newMessage.slice(cursorPos);
+    const mentionStart = before.lastIndexOf('@');
+    const newText = before.slice(0, mentionStart) + `@${username} ` + after;
+    setNewMessage(newText);
+    setShowMentions(false);
+    inputRef.current?.focus();
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    const pos = e.target.selectionStart || 0;
+    setNewMessage(val);
+    setCursorPos(pos);
+    handleTyping();
+
+    // Check for @ mention
+    const textBefore = val.slice(0, pos);
+    setShowMentions(/@\w*$/.test(textBefore) && isGroup);
+  };
+
   const getSenderName = (senderId: string) => {
     if (senderId === user?.id) return 'You';
-    const p = participants.find(p => p.user_id === senderId);
-    return p?.username || 'Unknown';
+    return participants.find(p => p.user_id === senderId)?.username || 'Unknown';
   };
+
+  const getSeenByForMessage = (msgId: string) => {
+    const seenUserIds = seenRecords
+      .filter(r => r.message_id === msgId && r.user_id !== user?.id)
+      .map(r => r.user_id);
+    return participants.filter(p => seenUserIds.includes(p.user_id));
+  };
+
+  // Find the last message seen by each user (Messenger style: only show on the latest seen msg)
+  const getLastSeenMessageIds = () => {
+    const lastSeenMap = new Map<string, string>();
+    // Go through messages in order, track last seen per user
+    for (const msg of messages) {
+      if (msg.sender_id !== user?.id) continue;
+      const seenUsers = seenRecords.filter(r => r.message_id === msg.id && r.user_id !== user?.id);
+      for (const s of seenUsers) {
+        lastSeenMap.set(s.user_id, msg.id);
+      }
+    }
+    // Invert: msgId -> users
+    const result = new Map<string, string[]>();
+    for (const [userId, msgId] of lastSeenMap) {
+      const arr = result.get(msgId) || [];
+      arr.push(userId);
+      result.set(msgId, arr);
+    }
+    return result;
+  };
+
+  const lastSeenMap = getLastSeenMessageIds();
 
   const themeClass = isGroup ? '' : relationshipThemeClass[relationship];
   const quickEmojis = isGroup ? ['👍', '😂', '🔥', '💪', '🎉', '❤️'] : relationshipEmojis[relationship];
   const smartReplies = isGroup ? ['Hey everyone!', 'What\'s up?', 'Sounds good!', '😂😂'] : relationshipSmartReplies[relationship];
+  const mentionedUsernames = participants.map(p => p.username);
 
-  const renderMessageStatus = (msg: Message) => {
-    if (msg.sender_id !== user?.id) return null;
-    switch (msg.status) {
-      case 'sent':
-        return <Check className="h-3 w-3 text-muted-foreground" />;
-      case 'delivered':
-        return <CheckCheck className="h-3 w-3 text-muted-foreground" />;
-      case 'seen':
-        return <CheckCheck className="h-3 w-3 text-primary" />;
-    }
-  };
-
-  const onlineCount = participants.filter(p => p.is_online).length;
+  const visibleMessages = messages.filter(m => !deletedForMe.has(m.id));
 
   return (
     <div className={cn('flex h-full flex-col', themeClass)} style={!isGroup ? { backgroundColor: 'hsl(var(--chat-bg))' } : undefined}>
-      {/* Header */}
-      <div className="flex items-center gap-3 border-b border-border bg-card p-3">
-        {onBack && (
-          <Button variant="ghost" size="icon" onClick={onBack} className="h-8 w-8 md:hidden">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-        )}
-
-        {isGroup ? (
-          <>
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/20">
-              <Users className="h-5 w-5 text-primary" />
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="font-medium text-sm text-foreground">{groupName}</p>
-              <p className="text-xs text-muted-foreground">
-                {isTyping ? (
-                  <span className="text-typing flex items-center gap-1">
-                    typing
-                    <span className="flex gap-0.5">
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot" />
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.2s]" />
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.4s]" />
-                    </span>
-                  </span>
-                ) : (
-                  `${participants.length + 1} members${onlineCount > 0 ? `, ${onlineCount} online` : ''}`
-                )}
-              </p>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="relative">
-              <Avatar className="h-10 w-10">
-                <AvatarImage src={otherUser?.avatar_url || ''} />
-                <AvatarFallback className="bg-secondary text-secondary-foreground text-sm">
-                  {otherUser?.username?.charAt(0)?.toUpperCase() || '?'}
-                </AvatarFallback>
-              </Avatar>
-              {otherUser?.is_online && (
-                <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-card bg-online" />
-              )}
-            </div>
-            <div className="flex-1 min-w-0 cursor-pointer" onClick={() => { setViewingProfile(otherUser); setShowProfile(true); }}>
-              <p className="font-medium text-sm text-foreground">{otherUser?.username}</p>
-              <p className="text-xs text-muted-foreground">
-                {isTyping ? (
-                  <span className="text-typing flex items-center gap-1">
-                    typing
-                    <span className="flex gap-0.5">
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot" />
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.2s]" />
-                      <span className="h-1 w-1 rounded-full bg-typing animate-pulse-dot [animation-delay:0.4s]" />
-                    </span>
-                  </span>
-                ) : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? `Last seen ${format(new Date(otherUser.last_seen), 'HH:mm')}` : 'Offline'}
-              </p>
-            </div>
-
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setViewingProfile(otherUser); setShowProfile(true); }}>
-              <User className="h-4 w-4" />
-            </Button>
-
-            <Popover open={showRelSettings} onOpenChange={setShowRelSettings}>
-              <PopoverTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8">
-                  <Settings2 className="h-4 w-4" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-48 p-2" align="end">
-                <p className="text-xs text-muted-foreground mb-2 px-2">Relationship</p>
-                {(Object.entries(relationshipLabels) as [RelationshipType, string][]).map(([value, label]) => (
-                  <button
-                    key={value}
-                    onClick={() => updateRelationship(value)}
-                    className={cn(
-                      'w-full text-left px-2 py-1.5 rounded text-sm transition-colors hover:bg-accent',
-                      relationship === value && 'bg-accent text-accent-foreground font-medium'
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </PopoverContent>
-            </Popover>
-          </>
-        )}
-      </div>
+      <ChatHeader
+        isGroup={isGroup}
+        groupName={groupName}
+        otherUser={otherUser}
+        participants={participants}
+        isTyping={isTyping}
+        relationship={relationship}
+        onBack={onBack}
+        onViewProfile={(p) => { setViewingProfile(p); setShowProfile(true); }}
+        onUpdateRelationship={updateRelationship}
+        showRelSettings={showRelSettings}
+        onShowRelSettings={setShowRelSettings}
+      />
 
       {/* Messages */}
       <ScrollArea className="flex-1 p-4 scrollbar-thin">
         <div className="space-y-3">
           <AnimatePresence>
-            {messages.map((msg) => {
+            {visibleMessages.map((msg) => {
               const isMine = msg.sender_id === user?.id;
+              const replyMsg = msg.reply_to ? messages.find(m => m.id === msg.reply_to) || null : null;
+              const seenByUserIds = lastSeenMap.get(msg.id);
+              const seenBy = seenByUserIds
+                ? participants.filter(p => seenByUserIds.includes(p.user_id))
+                : undefined;
+
               return (
-                <motion.div
+                <MessageBubble
                   key={msg.id}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className={cn('flex', isMine ? 'justify-end' : 'justify-start')}
-                >
-                  {/* Show avatar for other users in group */}
-                  {isGroup && !isMine && (
-                    <Avatar className="h-7 w-7 mr-2 mt-1 shrink-0">
-                      <AvatarFallback className="bg-secondary text-secondary-foreground text-[10px]">
-                        {getSenderName(msg.sender_id).charAt(0).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                  )}
-                  <div
-                    className={cn(
-                      'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
-                      isMine
-                        ? 'bg-chat-bubble-sent text-chat-bubble-sent-fg rounded-br-md'
-                        : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md'
-                    )}
-                  >
-                    {/* Show sender name in group */}
-                    {isGroup && !isMine && (
-                      <p className="text-[11px] font-semibold text-primary mb-0.5">{getSenderName(msg.sender_id)}</p>
-                    )}
-                    {msg.message_type === 'image' && msg.file_url && (
-                      <img src={msg.file_url} alt="" className="rounded-lg mb-1 max-w-full max-h-60 object-cover" />
-                    )}
-                    {msg.message_type === 'file' && msg.file_url && (
-                      <a href={msg.file_url} target="_blank" rel="noreferrer" className="underline text-xs">
-                        📎 {msg.file_name || 'File'}
-                      </a>
-                    )}
-                    {msg.content && msg.message_type === 'text' && <p className="break-words">{msg.content}</p>}
-                    <div className={cn('flex items-center gap-1 mt-1', isMine ? 'justify-end' : 'justify-start')}>
-                      <span className="text-[10px] opacity-70">
-                        {format(new Date(msg.created_at), 'HH:mm')}
-                      </span>
-                      {renderMessageStatus(msg)}
-                    </div>
-                  </div>
-                </motion.div>
+                  msg={msg}
+                  isMine={isMine}
+                  isGroup={isGroup}
+                  senderName={getSenderName(msg.sender_id)}
+                  replyMessage={replyMsg}
+                  seenBy={seenBy}
+                  onReply={setReplyTo}
+                  onUnsend={handleUnsend}
+                  onDeleteForMe={handleDeleteForMe}
+                  onScrollToMessage={scrollToMessage}
+                  userId={user?.id}
+                  mentionedUsernames={mentionedUsernames}
+                />
               );
             })}
           </AnimatePresence>
@@ -400,21 +421,47 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           <button
             key={reply}
             onClick={() => sendMessage(reply)}
-            className="shrink-0 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground hover:bg-secondary/80 transition-colors"
+            className="shrink-0 rounded-full bg-secondary px-3 py-1 text-xs text-secondary-foreground hover:bg-secondary/80 transition-colors active:scale-95"
           >
             {reply}
           </button>
         ))}
       </div>
 
-      {/* Input */}
-      <div className="border-t border-border bg-card p-3">
+      {/* Reply preview */}
+      {replyTo && (
+        <div className="flex items-center gap-2 px-4 py-2 bg-secondary/30 border-t border-border">
+          <Reply className="h-4 w-4 text-primary shrink-0" />
+          <div className="flex-1 min-w-0 text-xs">
+            <p className="font-medium text-primary">
+              Replying to {replyTo.sender_id === user?.id ? 'yourself' : getSenderName(replyTo.sender_id)}
+            </p>
+            <p className="truncate text-muted-foreground">
+              {replyTo.content || `📎 ${replyTo.message_type}`}
+            </p>
+          </div>
+          <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={() => setReplyTo(null)}>
+            <X className="h-3.5 w-3.5" />
+          </Button>
+        </div>
+      )}
+
+      {/* Input area */}
+      <div className="border-t border-border bg-card p-3 relative">
+        <MentionAutocomplete
+          inputValue={newMessage}
+          cursorPosition={cursorPos}
+          participants={participants}
+          onSelect={handleMentionSelect}
+          visible={showMentions}
+        />
+
         <div className="flex gap-1 mb-2">
           {quickEmojis.map((emoji) => (
             <button
               key={emoji}
               onClick={() => setNewMessage(prev => prev + emoji)}
-              className="rounded-md p-1.5 hover:bg-secondary transition-colors text-lg"
+              className="rounded-md p-1.5 hover:bg-secondary transition-colors text-lg active:scale-90"
             >
               {emoji}
             </button>
@@ -427,12 +474,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           </Button>
           <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
           <Input
-            placeholder="Type a message..."
+            ref={inputRef}
+            placeholder={isGroup ? 'Type a message... Use @ to mention' : 'Type a message...'}
             value={newMessage}
-            onChange={(e) => {
-              setNewMessage(e.target.value);
-              handleTyping();
-            }}
+            onChange={handleInputChange}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -451,6 +496,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           </Button>
         </div>
       </div>
+
       <ViewProfileDialog open={showProfile} onOpenChange={setShowProfile} profile={viewingProfile} />
     </div>
   );

@@ -106,15 +106,76 @@ export type Database = {
         }
         Relationships: []
       }
+      message_deletions: {
+        Row: {
+          created_at: string
+          id: string
+          message_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          message_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          message_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_deletions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      message_seen_by: {
+        Row: {
+          id: string
+          message_id: string
+          seen_at: string
+          user_id: string
+        }
+        Insert: {
+          id?: string
+          message_id: string
+          seen_at?: string
+          user_id: string
+        }
+        Update: {
+          id?: string
+          message_id?: string
+          seen_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_seen_by_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       messages: {
         Row: {
           content: string | null
           conversation_id: string
           created_at: string
+          deleted_by: string | null
           file_name: string | null
           file_url: string | null
           id: string
+          is_deleted: boolean
           message_type: Database["public"]["Enums"]["message_type"]
+          reply_to: string | null
           sender_id: string
           status: Database["public"]["Enums"]["message_status"]
           updated_at: string
@@ -123,10 +184,13 @@ export type Database = {
           content?: string | null
           conversation_id: string
           created_at?: string
+          deleted_by?: string | null
           file_name?: string | null
           file_url?: string | null
           id?: string
+          is_deleted?: boolean
           message_type?: Database["public"]["Enums"]["message_type"]
+          reply_to?: string | null
           sender_id: string
           status?: Database["public"]["Enums"]["message_status"]
           updated_at?: string
@@ -135,10 +199,13 @@ export type Database = {
           content?: string | null
           conversation_id?: string
           created_at?: string
+          deleted_by?: string | null
           file_name?: string | null
           file_url?: string | null
           id?: string
+          is_deleted?: boolean
           message_type?: Database["public"]["Enums"]["message_type"]
+          reply_to?: string | null
           sender_id?: string
           status?: Database["public"]["Enums"]["message_status"]
           updated_at?: string
@@ -149,6 +216,13 @@ export type Database = {
             columns: ["conversation_id"]
             isOneToOne: false
             referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_reply_to_fkey"
+            columns: ["reply_to"]
+            isOneToOne: false
+            referencedRelation: "messages"
             referencedColumns: ["id"]
           },
         ]
