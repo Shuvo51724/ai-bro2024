@@ -4,20 +4,25 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Search, Plus, Moon, Sun, LogOut, Users } from 'lucide-react';
+import { Search, Plus, Moon, Sun, LogOut, Users, EyeOff, Eye, Lock, Unlock, MoreVertical } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { formatDistanceToNow } from 'date-fns';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import SearchUsersDialog from './SearchUsersDialog';
 import CreateGroupDialog from './CreateGroupDialog';
 import UserProfileSheet from './UserProfileSheet';
+import PinLockDialog from './PinLockDialog';
+import { useToast } from '@/hooks/use-toast';
 
 interface ConversationItem {
   id: string;
   type: 'direct' | 'group';
   name?: string | null;
   avatarUrl?: string | null;
+  isHidden?: boolean;
+  isLocked?: boolean;
   otherUser?: {
     user_id: string;
     username: string;
@@ -42,26 +47,31 @@ interface ConversationListProps {
 const ConversationList = ({ activeConversation, onSelectConversation }: ConversationListProps) => {
   const { user, profile, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { toast } = useToast();
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [showGroup, setShowGroup] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const [showPinDialog, setShowPinDialog] = useState(false);
+  const [pinMode, setPinMode] = useState<'set' | 'verify' | 'change'>('set');
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
   const fetchConversations = async () => {
     if (!user) return;
 
     const { data: participations } = await supabase
       .from('conversation_participants')
-      .select('conversation_id')
+      .select('conversation_id, is_hidden, is_locked')
       .eq('user_id', user.id);
 
     if (!participations?.length) return;
 
     const convIds = participations.map(p => p.conversation_id);
+    const participationMap = new Map(participations.map(p => [p.conversation_id, p]));
     const items: ConversationItem[] = [];
 
-    // Fetch conversation metadata
     const { data: convos } = await supabase
       .from('conversations')
       .select('id, type, name, avatar_url')
@@ -71,6 +81,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
 
     for (const convId of convIds) {
       const convo = convoMap.get(convId);
+      const participation = participationMap.get(convId);
       const isGroup = convo?.type === 'group';
 
       const { data: otherParticipants } = await supabase
@@ -90,7 +101,6 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         .single();
 
       if (isGroup) {
-        // Get participant names for group display
         const otherIds = (otherParticipants || []).map(p => p.user_id);
         const { data: profiles } = await supabase
           .from('profiles')
@@ -102,6 +112,8 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
           type: 'group',
           name: convo?.name,
           avatarUrl: convo?.avatar_url,
+          isHidden: participation?.is_hidden || false,
+          isLocked: participation?.is_locked || false,
           participantNames: (profiles || []).map(p => p.username),
           lastMessage: lastMsg || undefined,
         });
@@ -118,6 +130,8 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
             id: convId,
             type: 'direct',
             otherUser: otherProfile,
+            isHidden: participation?.is_hidden || false,
+            isLocked: participation?.is_locked || false,
             lastMessage: lastMsg || undefined,
           });
         }
@@ -151,9 +165,60 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     return conv.otherUser?.username || 'Unknown';
   };
 
-  const filtered = conversations.filter(c =>
+  const toggleHide = async (convId: string, currentlyHidden: boolean) => {
+    await supabase
+      .from('conversation_participants')
+      .update({ is_hidden: !currentlyHidden })
+      .eq('conversation_id', convId)
+      .eq('user_id', user!.id);
+    toast({ title: currentlyHidden ? 'Chat unhidden' : 'Chat hidden' });
+    fetchConversations();
+  };
+
+  const toggleLock = async (convId: string, currentlyLocked: boolean) => {
+    if (!profile?.chat_pin) {
+      setPinMode('set');
+      setPendingAction(() => async () => {
+        await supabase
+          .from('conversation_participants')
+          .update({ is_locked: !currentlyLocked, is_hidden: true })
+          .eq('conversation_id', convId)
+          .eq('user_id', user!.id);
+        toast({ title: 'Chat locked & hidden' });
+        fetchConversations();
+      });
+      setShowPinDialog(true);
+      return;
+    }
+
+    await supabase
+      .from('conversation_participants')
+      .update({ is_locked: !currentlyLocked, is_hidden: !currentlyLocked ? true : false })
+      .eq('conversation_id', convId)
+      .eq('user_id', user!.id);
+    toast({ title: currentlyLocked ? 'Chat unlocked' : 'Chat locked & hidden' });
+    fetchConversations();
+  };
+
+  const handleShowHidden = () => {
+    if (!profile?.chat_pin) {
+      setShowHidden(true);
+      return;
+    }
+    setPinMode('verify');
+    setPendingAction(() => () => setShowHidden(true));
+    setShowPinDialog(true);
+  };
+
+  const visibleConversations = conversations.filter(c =>
+    showHidden ? c.isHidden : !c.isHidden
+  );
+
+  const filtered = visibleConversations.filter(c =>
     getDisplayName(c).toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const hiddenCount = conversations.filter(c => c.isHidden).length;
 
   return (
     <div className="flex h-full flex-col border-r border-border bg-card">
@@ -187,8 +252,8 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         </div>
       </div>
 
-      {/* Search */}
-      <div className="p-3">
+      {/* Search + Hidden toggle */}
+      <div className="p-3 space-y-2">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -198,64 +263,109 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
             className="pl-9 bg-secondary/50 border-0 h-9"
           />
         </div>
+        {hiddenCount > 0 && (
+          <button
+            onClick={() => showHidden ? setShowHidden(false) : handleShowHidden()}
+            className="flex items-center gap-2 w-full rounded-lg bg-secondary/30 px-3 py-2 text-xs text-muted-foreground hover:bg-secondary/50 transition-colors"
+          >
+            {showHidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+            {showHidden ? 'Back to chats' : `${hiddenCount} hidden chat${hiddenCount > 1 ? 's' : ''}`}
+          </button>
+        )}
       </div>
 
       {/* Conversation items */}
       <ScrollArea className="flex-1 scrollbar-thin">
         <div className="px-2">
           {filtered.map((conv) => (
-            <button
-              key={conv.id}
-              onClick={() => onSelectConversation(conv.id)}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-lg p-3 text-left transition-colors hover:bg-accent/50',
-                activeConversation === conv.id && 'bg-accent'
-              )}
-            >
-              <div className="relative">
-                {conv.type === 'group' ? (
-                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/20">
-                    <Users className="h-5 w-5 text-primary" />
-                  </div>
-                ) : (
-                  <>
-                    <Avatar className="h-12 w-12">
-                      <AvatarImage src={conv.otherUser?.avatar_url || ''} />
-                      <AvatarFallback className="bg-secondary text-secondary-foreground">
-                        {conv.otherUser?.username.charAt(0).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    {conv.otherUser?.is_online && (
-                      <span className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-card bg-online" />
-                    )}
-                  </>
+            <div key={conv.id} className="group relative">
+              <button
+                onClick={() => {
+                  if (conv.isLocked && !showHidden) return;
+                  if (conv.isLocked && showHidden) {
+                    if (!profile?.chat_pin) { onSelectConversation(conv.id); return; }
+                    setPinMode('verify');
+                    setPendingAction(() => () => onSelectConversation(conv.id));
+                    setShowPinDialog(true);
+                    return;
+                  }
+                  onSelectConversation(conv.id);
+                }}
+                className={cn(
+                  'flex w-full items-center gap-3 rounded-lg p-3 text-left transition-colors hover:bg-accent/50',
+                  activeConversation === conv.id && 'bg-accent'
                 )}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between">
-                  <p className="font-medium text-sm text-foreground truncate">
-                    {getDisplayName(conv)}
-                  </p>
-                  {conv.lastMessage && (
-                    <span className="text-[10px] text-muted-foreground whitespace-nowrap">
-                      {formatDistanceToNow(new Date(conv.lastMessage.created_at), { addSuffix: false })}
-                    </span>
+              >
+                <div className="relative">
+                  {conv.type === 'group' ? (
+                    <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/20">
+                      <Users className="h-5 w-5 text-primary" />
+                    </div>
+                  ) : (
+                    <>
+                      <Avatar className="h-12 w-12">
+                        <AvatarImage src={conv.otherUser?.avatar_url || ''} />
+                        <AvatarFallback className="bg-secondary text-secondary-foreground">
+                          {conv.otherUser?.username.charAt(0).toUpperCase()}
+                        </AvatarFallback>
+                      </Avatar>
+                      {conv.otherUser?.is_online && (
+                        <span className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-card bg-online" />
+                      )}
+                    </>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground truncate mt-0.5">
-                  {conv.type === 'group' && conv.participantNames
-                    ? conv.participantNames.slice(0, 3).join(', ') + (conv.participantNames.length > 3 ? '...' : '')
-                    : conv.lastMessage?.content || 'No messages yet'}
-                </p>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between">
+                    <p className="font-medium text-sm text-foreground truncate flex items-center gap-1.5">
+                      {getDisplayName(conv)}
+                      {conv.isLocked && <Lock className="h-3 w-3 text-muted-foreground" />}
+                    </p>
+                    {conv.lastMessage && (
+                      <span className="text-[10px] text-muted-foreground whitespace-nowrap">
+                        {formatDistanceToNow(new Date(conv.lastMessage.created_at), { addSuffix: false })}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground truncate mt-0.5">
+                    {conv.isLocked ? '🔒 Locked chat' :
+                      conv.type === 'group' && conv.participantNames
+                        ? conv.participantNames.slice(0, 3).join(', ') + (conv.participantNames.length > 3 ? '...' : '')
+                        : conv.lastMessage?.content || 'No messages yet'}
+                  </p>
+                </div>
+              </button>
+
+              {/* Context menu */}
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" className="h-7 w-7">
+                      <MoreVertical className="h-3.5 w-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-40">
+                    <DropdownMenuItem onClick={() => toggleHide(conv.id, conv.isHidden || false)}>
+                      {conv.isHidden ? <Eye className="h-3.5 w-3.5 mr-2" /> : <EyeOff className="h-3.5 w-3.5 mr-2" />}
+                      {conv.isHidden ? 'Unhide' : 'Hide'}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => toggleLock(conv.id, conv.isLocked || false)}>
+                      {conv.isLocked ? <Unlock className="h-3.5 w-3.5 mr-2" /> : <Lock className="h-3.5 w-3.5 mr-2" />}
+                      {conv.isLocked ? 'Unlock' : 'Lock'}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
-            </button>
+            </div>
           ))}
           {filtered.length === 0 && (
             <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-              <p className="text-sm">No conversations yet</p>
-              <Button variant="link" size="sm" onClick={() => setShowSearch(true)} className="mt-1">
-                Find someone to chat with
-              </Button>
+              <p className="text-sm">{showHidden ? 'No hidden chats' : 'No conversations yet'}</p>
+              {!showHidden && (
+                <Button variant="link" size="sm" onClick={() => setShowSearch(true)} className="mt-1">
+                  Find someone to chat with
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -270,6 +380,12 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         fetchConversations();
       }} />
       <UserProfileSheet open={showProfile} onOpenChange={setShowProfile} />
+      <PinLockDialog
+        open={showPinDialog}
+        onOpenChange={setShowPinDialog}
+        mode={pinMode}
+        onSuccess={() => pendingAction?.()}
+      />
     </div>
   );
 };
