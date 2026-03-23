@@ -19,7 +19,7 @@ import { format } from 'date-fns';
 type Profile = Tables<'profiles'>;
 
 const Admin = () => {
-  const { isAdmin, isLoading } = useAuth();
+  const { user, isAdmin, isLoading } = useAuth();
   const { toast } = useToast();
   const [users, setUsers] = useState<(Profile & { is_banned?: boolean })[]>([]);
   const [stats, setStats] = useState({ users: 0, messages: 0, conversations: 0, stories: 0 });
@@ -68,8 +68,32 @@ const Admin = () => {
     fetchData();
   };
 
-  if (isLoading) return <div className="flex h-screen items-center justify-center"><p>Loading...</p></div>;
-  if (!isAdmin) return <Navigate to="/" />;
+  if (isLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <p className="text-muted-foreground">Loading...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) return <Navigate to="/login?redirect=/admin" />;
+  if (!isAdmin) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center bg-background gap-4">
+        <Shield className="h-16 w-16 text-muted-foreground" />
+        <h1 className="text-xl font-bold text-foreground">Access Denied</h1>
+        <p className="text-muted-foreground text-sm">You don't have admin privileges.</p>
+        <Link to="/">
+          <Button variant="outline">
+            <ArrowLeft className="h-4 w-4 mr-2" /> Back to Chat
+          </Button>
+        </Link>
+      </div>
+    );
+  }
 
   const filtered = users.filter(u =>
     u.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
