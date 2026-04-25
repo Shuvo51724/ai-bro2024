@@ -5,6 +5,7 @@ import { X, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Tables } from '@/integrations/supabase/types';
+import LazyImage from '@/components/ui/LazyImage';
 
 type Story = Tables<'stories'>;
 
@@ -114,7 +115,23 @@ const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
             exit={{ opacity: 0 }}
             className="flex h-full items-center justify-center"
           >
-            <img src={story.media_url} alt="" className="max-h-full max-w-full object-contain" />
+            {story.media_type === 'video' ? (
+              <video
+                src={story.media_url}
+                className="max-h-full max-w-full object-contain"
+                autoPlay
+                playsInline
+                controls
+              />
+            ) : (
+              <LazyImage
+                src={story.media_url}
+                alt={group.username + "'s story"}
+                wrapperClassName="h-full w-full flex items-center justify-center bg-transparent"
+                className="max-h-full max-w-full object-contain"
+                sizes="(max-width: 640px) 100vw, 512px"
+              />
+            )}
             {story.text_overlay && (
               <div className="absolute inset-0 flex items-center justify-center">
                 <p className="rounded-lg bg-background/70 px-6 py-3 text-xl font-medium text-foreground backdrop-blur-sm">
