@@ -41,7 +41,7 @@ const ChatHeader = ({
   );
 
   return (
-    <div className="flex items-center gap-3 border-b border-border bg-card p-3">
+    <div className="flex items-center gap-2 sm:gap-3 border-b border-border bg-card p-2.5 sm:p-3">
       {onBack && (
         <Button variant="ghost" size="icon" onClick={onBack} className="h-8 w-8 md:hidden">
           <ArrowLeft className="h-4 w-4" />
@@ -62,8 +62,8 @@ const ChatHeader = ({
         </>
       ) : (
         <>
-          <div className="relative">
-            <Avatar className="h-10 w-10">
+          <div className="relative shrink-0 cursor-pointer" onClick={() => onViewProfile(otherUser)}>
+            <Avatar className="h-9 w-9 sm:h-10 sm:w-10">
               <AvatarImage src={otherUser?.avatar_url || ''} />
               <AvatarFallback className="bg-secondary text-secondary-foreground text-sm">
                 {otherUser?.username?.charAt(0)?.toUpperCase() || '?'}
@@ -74,19 +74,19 @@ const ChatHeader = ({
             )}
           </div>
           <div className="flex-1 min-w-0 cursor-pointer" onClick={() => onViewProfile(otherUser)}>
-            <p className="font-medium text-sm text-foreground">{otherUser?.username}</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="font-medium text-sm text-foreground truncate">{otherUser?.username}</p>
+            <p className="text-xs text-muted-foreground truncate">
               {isTyping ? typingIndicator : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? `Last seen ${format(new Date(otherUser.last_seen), 'HH:mm')}` : 'Offline'}
             </p>
           </div>
 
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => onViewProfile(otherUser)}>
+          <Button variant="ghost" size="icon" className="h-8 w-8 hidden sm:inline-flex shrink-0" onClick={() => onViewProfile(otherUser)}>
             <User className="h-4 w-4" />
           </Button>
 
           <Popover open={showRelSettings} onOpenChange={onShowRelSettings}>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8">
+              <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0">
                 <Settings2 className="h-4 w-4" />
               </Button>
             </PopoverTrigger>
