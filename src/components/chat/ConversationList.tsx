@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -58,7 +58,9 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   const [pinMode, setPinMode] = useState<'set' | 'verify' | 'change'>('set');
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
-  const fetchConversations = async () => {
+  const convIdsRef = useRef<Set<string>>(new Set());
+
+  const fetchConversations = useCallback(async () => {
     if (!user) return;
 
     const { data: participations } = await supabase
@@ -70,43 +72,54 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
 
     const convIds = participations.map(p => p.conversation_id);
     const participationMap = new Map(participations.map(p => [p.conversation_id, p]));
+    convIdsRef.current = new Set(convIds);
+
+    // Batch all related queries in parallel instead of N+1
+    const [convosRes, allPartsRes, lastMsgsRes] = await Promise.all([
+      supabase.from('conversations').select('id, type, name, avatar_url').in('id', convIds),
+      supabase.from('conversation_participants').select('conversation_id, user_id').in('conversation_id', convIds),
+      supabase
+        .from('messages')
+        .select('id, content, created_at, sender_id, conversation_id')
+        .in('conversation_id', convIds)
+        .order('created_at', { ascending: false }),
+    ]);
+
+    const convoMap = new Map((convosRes.data || []).map(c => [c.id, c]));
+    const partsByConv = new Map<string, string[]>();
+    for (const p of allPartsRes.data || []) {
+      if (p.user_id === user.id) continue;
+      const arr = partsByConv.get(p.conversation_id) || [];
+      arr.push(p.user_id);
+      partsByConv.set(p.conversation_id, arr);
+    }
+    const lastMsgByConv = new Map<string, { content: string | null; created_at: string; sender_id: string }>();
+    for (const m of lastMsgsRes.data || []) {
+      if (!lastMsgByConv.has(m.conversation_id)) {
+        lastMsgByConv.set(m.conversation_id, { content: m.content, created_at: m.created_at, sender_id: m.sender_id });
+      }
+    }
+
+    // Fetch every relevant profile in one query
+    const allOtherIds = Array.from(new Set(Array.from(partsByConv.values()).flat()));
+    const { data: allProfiles } = allOtherIds.length
+      ? await supabase
+          .from('profiles')
+          .select('user_id, username, avatar_url, is_online, last_seen, unique_id')
+          .in('user_id', allOtherIds)
+      : { data: [] as any[] };
+    const profileMap = new Map((allProfiles || []).map(p => [p.user_id, p]));
+
     const items: ConversationItem[] = [];
-
-    const { data: convos } = await supabase
-      .from('conversations')
-      .select('id, type, name, avatar_url')
-      .in('id', convIds);
-
-    const convoMap = new Map((convos || []).map(c => [c.id, c]));
-
     for (const convId of convIds) {
       const convo = convoMap.get(convId);
       const participation = participationMap.get(convId);
       const isGroup = convo?.type === 'group';
+      const otherIds = partsByConv.get(convId) || [];
+      if (!otherIds.length && !isGroup) continue;
 
-      const { data: otherParticipants } = await supabase
-        .from('conversation_participants')
-        .select('user_id')
-        .eq('conversation_id', convId)
-        .neq('user_id', user.id);
-
-      if (!otherParticipants?.length && !isGroup) continue;
-
-      const { data: lastMsg } = await supabase
-        .from('messages')
-        .select('content, created_at, sender_id')
-        .eq('conversation_id', convId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .single();
-
+      const lastMessage = lastMsgByConv.get(convId);
       if (isGroup) {
-        const otherIds = (otherParticipants || []).map(p => p.user_id);
-        const { data: profiles } = await supabase
-          .from('profiles')
-          .select('username')
-          .in('user_id', otherIds);
-
         items.push({
           id: convId,
           type: 'group',
@@ -114,25 +127,19 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
           avatarUrl: convo?.avatar_url,
           isHidden: participation?.is_hidden || false,
           isLocked: participation?.is_locked || false,
-          participantNames: (profiles || []).map(p => p.username),
-          lastMessage: lastMsg || undefined,
+          participantNames: otherIds.map(id => profileMap.get(id)?.username || 'Unknown'),
+          lastMessage,
         });
       } else {
-        const otherUserId = otherParticipants![0].user_id;
-        const { data: otherProfile } = await supabase
-          .from('profiles')
-          .select('user_id, username, avatar_url, is_online, last_seen, unique_id')
-          .eq('user_id', otherUserId)
-          .single();
-
+        const otherProfile = profileMap.get(otherIds[0]);
         if (otherProfile) {
           items.push({
             id: convId,
             type: 'direct',
-            otherUser: otherProfile,
+            otherUser: otherProfile as ConversationItem['otherUser'],
             isHidden: participation?.is_hidden || false,
             isLocked: participation?.is_locked || false,
-            lastMessage: lastMsg || undefined,
+            lastMessage,
           });
         }
       }
@@ -145,20 +152,31 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     });
 
     setConversations(items);
-  };
+  }, [user]);
 
   useEffect(() => {
     fetchConversations();
 
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const debouncedFetch = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(fetchConversations, 400);
+    };
+
     const channel = supabase
       .channel('conversations-list')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'messages' }, () => {
-        fetchConversations();
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
+        // Only refresh if the message belongs to one of my conversations
+        const convId = (payload.new as any)?.conversation_id as string | undefined;
+        if (convId && convIdsRef.current.has(convId)) debouncedFetch();
       })
       .subscribe();
 
-    return () => { supabase.removeChannel(channel); };
-  }, [user]);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      supabase.removeChannel(channel);
+    };
+  }, [user, fetchConversations]);
 
   const getDisplayName = (conv: ConversationItem) => {
     if (conv.type === 'group') return conv.name || 'Group Chat';
@@ -223,20 +241,20 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   return (
     <div className="flex h-full flex-col border-r border-border bg-card">
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-border">
-        <div className="flex items-center gap-3 cursor-pointer" onClick={() => setShowProfile(true)}>
-          <Avatar className="h-10 w-10">
+      <div className="flex items-center justify-between gap-2 p-3 sm:p-4 border-b border-border">
+        <div className="flex items-center gap-3 cursor-pointer min-w-0" onClick={() => setShowProfile(true)}>
+          <Avatar className="h-10 w-10 shrink-0">
             <AvatarImage src={profile?.avatar_url || ''} />
             <AvatarFallback className="bg-primary text-primary-foreground text-sm">
               {profile?.username?.charAt(0)?.toUpperCase() || '?'}
             </AvatarFallback>
           </Avatar>
-          <div>
-            <p className="font-semibold text-sm text-foreground">{profile?.username}</p>
-            <p className="text-xs text-muted-foreground">{profile?.unique_id}</p>
+          <div className="min-w-0">
+            <p className="font-semibold text-sm text-foreground truncate">{profile?.username}</p>
+            <p className="text-xs text-muted-foreground truncate">{profile?.unique_id}</p>
           </div>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 shrink-0">
           <Button variant="ghost" size="icon" onClick={toggleTheme} className="h-8 w-8">
             {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </Button>

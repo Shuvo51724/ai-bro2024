@@ -61,6 +61,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const participantsRef = useRef<ParticipantProfile[]>([]);
+
+  useEffect(() => { participantsRef.current = participants; }, [participants]);
 
   const scrollToBottom = useCallback(() => {
     setTimeout(() => {
@@ -81,60 +84,64 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     if (!user || !conversationId) return;
 
     const fetchData = async () => {
-      const { data: convo } = await supabase
-        .from('conversations')
-        .select('type, name, avatar_url')
-        .eq('id', conversationId)
-        .single();
+      const [convoRes, partsRes, msgsRes, myDelRes] = await Promise.all([
+        supabase
+          .from('conversations')
+          .select('type, name, avatar_url')
+          .eq('id', conversationId)
+          .single(),
+        supabase
+          .from('conversation_participants')
+          .select('user_id')
+          .eq('conversation_id', conversationId)
+          .neq('user_id', user.id),
+        supabase
+          .from('messages')
+          .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
+          .eq('conversation_id', conversationId)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('message_deletions')
+          .select('message_id')
+          .eq('user_id', user.id),
+      ]);
 
+      const convo = convoRes.data;
       const convIsGroup = convo?.type === 'group';
       setIsGroup(convIsGroup);
       setGroupName(convo?.name || 'Group Chat');
-
-      const { data: parts } = await supabase
-        .from('conversation_participants')
-        .select('user_id')
-        .eq('conversation_id', conversationId)
-        .neq('user_id', user.id);
+      const parts = partsRes.data;
 
       if (parts?.length) {
         const ids = parts.map(p => p.user_id);
-        const { data: profiles } = await supabase
-          .from('profiles')
-          .select('*')
-          .in('user_id', ids);
+        const [profilesRes, contactRes] = await Promise.all([
+          supabase.from('profiles').select('*').in('user_id', ids),
+          !convIsGroup && ids.length === 1
+            ? supabase
+                .from('contacts')
+                .select('relationship')
+                .eq('user_id', user.id)
+                .eq('contact_id', ids[0])
+                .maybeSingle()
+            : Promise.resolve({ data: null } as any),
+        ]);
+        const profiles = profilesRes.data;
 
         if (profiles) {
           setParticipants(profiles);
           if (!convIsGroup && profiles.length === 1) {
             setOtherUser(profiles[0]);
-            const { data: contact } = await supabase
-              .from('contacts')
-              .select('relationship')
-              .eq('user_id', user.id)
-              .eq('contact_id', profiles[0].user_id)
-              .single();
-            if (contact) setRelationship(contact.relationship);
+            if (contactRes.data) setRelationship(contactRes.data.relationship);
           }
         }
       }
 
-      // Messages
-      const { data: msgs } = await supabase
-        .from('messages')
-        .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
-        .eq('conversation_id', conversationId)
-        .order('created_at', { ascending: true });
+      const msgs = msgsRes.data;
       setMessages((msgs || []) as ChatMessage[]);
       scrollToBottom();
 
-      // Load deleted-for-me
-      const { data: myDeletions } = await supabase
-        .from('message_deletions')
-        .select('message_id')
-        .eq('user_id', user.id);
-      if (myDeletions) {
-        setDeletedForMe(new Set(myDeletions.map(d => d.message_id)));
+      if (myDelRes.data) {
+        setDeletedForMe(new Set(myDelRes.data.map(d => d.message_id)));
       }
 
       // Load seen records
@@ -150,16 +157,16 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       // Mark messages as seen
       const unseenMsgs = (msgs || []).filter(m => m.sender_id !== user.id && m.status !== 'seen');
       if (unseenMsgs.length > 0) {
-        await supabase
-          .from('messages')
-          .update({ status: 'seen' })
-          .eq('conversation_id', conversationId)
-          .neq('sender_id', user.id)
-          .neq('status', 'seen');
-
-        // Insert seen_by records
         const seenInserts = unseenMsgs.map(m => ({ message_id: m.id, user_id: user.id }));
-        await supabase.from('message_seen_by').upsert(seenInserts, { onConflict: 'message_id,user_id' });
+        await Promise.all([
+          supabase
+            .from('messages')
+            .update({ status: 'seen' })
+            .eq('conversation_id', conversationId)
+            .neq('sender_id', user.id)
+            .neq('status', 'seen'),
+          supabase.from('message_seen_by').upsert(seenInserts, { onConflict: 'message_id,user_id' }),
+        ]);
       }
     };
 
@@ -183,7 +190,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             { message_id: msg.id, user_id: user.id },
             { onConflict: 'message_id,user_id' }
           );
-          const senderName = participants.find(p => p.user_id === msg.sender_id)?.username || 'Someone';
+          const senderName = participantsRef.current.find(p => p.user_id === msg.sender_id)?.username || 'Someone';
           showNotification(senderName, {
             body: msg.message_type === 'text' ? (msg.content || '') : `Sent a ${msg.message_type}`,
             tag: `msg-${conversationId}`,
@@ -230,7 +237,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       supabase.removeChannel(seenChannel);
       supabase.removeChannel(typingChannel);
     };
-  }, [conversationId, user, scrollToBottom, showNotification, participants]);
+  }, [conversationId, user, scrollToBottom, showNotification]);
 
   const sendMessage = async (content: string, type: 'text' | 'image' | 'file' = 'text', fileUrl?: string, fileName?: string) => {
     if (!user || (!content.trim() && type === 'text')) return;
