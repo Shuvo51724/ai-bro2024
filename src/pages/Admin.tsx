@@ -147,9 +147,9 @@ const Admin = () => {
         {/* User Management */}
         <Card className="bg-card border-border">
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <CardTitle className="font-display text-base">User Management</CardTitle>
-              <div className="relative w-64">
+              <div className="relative w-full sm:w-64">
                 <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   placeholder="Search users..."
@@ -161,7 +161,7 @@ const Admin = () => {
             </div>
           </CardHeader>
           <CardContent>
-            <ScrollArea className="h-[500px]">
+            <ScrollArea className="h-[60vh] sm:h-[500px]">
               <div className="space-y-2">
                 {filtered.map((u) => (
                   <div
