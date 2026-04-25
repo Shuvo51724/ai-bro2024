@@ -5,6 +5,9 @@ import { Check, CheckCheck, Reply, Trash2, Ban } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
+import LazyImage from '@/components/ui/LazyImage';
+import MediaEmbed from './MediaEmbed';
+import { findFirstEmbed } from '@/lib/media-utils';
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
@@ -86,6 +89,8 @@ const MessageBubble = ({
     );
   }
 
+  const embed = msg.message_type === 'text' && msg.content ? findFirstEmbed(msg.content) : null;
+
   return (
     <motion.div
       id={`msg-${msg.id}`}
@@ -160,7 +165,19 @@ const MessageBubble = ({
           )}
 
           {msg.message_type === 'image' && msg.file_url && (
-            <img src={msg.file_url} alt="" className="rounded-lg mb-1 max-w-full max-h-60 object-cover" loading="lazy" />
+            <LazyImage
+              src={msg.file_url}
+              alt={msg.file_name || 'Image'}
+              wrapperClassName="rounded-lg mb-1 max-w-[260px] sm:max-w-[320px]"
+              aspectRatio={4 / 3}
+              className="object-cover"
+              sizes="(max-width: 640px) 70vw, 320px"
+            />
+          )}
+          {embed && (
+            <div className="mt-1 mb-1 max-w-[280px] sm:max-w-[360px]">
+              <MediaEmbed embed={embed} />
+            </div>
           )}
           {msg.message_type === 'file' && msg.file_url && (
             <a href={msg.file_url} target="_blank" rel="noreferrer" className="underline text-xs">
