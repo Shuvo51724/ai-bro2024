@@ -7,6 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ImagePlus } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import { uploadWithProgress } from '@/lib/upload-utils';
+import { compressImage } from '@/lib/image-utils';
+import { Progress } from '@/components/ui/progress';
 
 interface CreateStoryDialogProps {
   open: boolean;
@@ -22,6 +25,7 @@ const CreateStoryDialog = ({ open, onOpenChange, onCreated }: CreateStoryDialogP
   const [preview, setPreview] = useState<string>('');
   const [textOverlay, setTextOverlay] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -35,25 +39,29 @@ const CreateStoryDialog = ({ open, onOpenChange, onCreated }: CreateStoryDialogP
     if (!file || !user) return;
 
     setUploading(true);
-    const path = `${user.id}/${Date.now()}-${file.name}`;
-    const { error: uploadError } = await supabase.storage.from('stories').upload(path, file);
-
-    if (uploadError) {
-      toast({ title: 'Upload failed', description: uploadError.message, variant: 'destructive' });
+    setProgress(0);
+    try {
+      // Compress images before upload to keep stories snappy
+      const uploadFile = file.type.startsWith('image/') ? await compressImage(file, 1080, 1920, 0.85) : file;
+      const path = `${user.id}/${Date.now()}-${uploadFile.name}`;
+      const { publicUrl } = await uploadWithProgress('stories', path, uploadFile, (p) =>
+        setProgress(p.percent)
+      );
+      await supabase.from('stories').insert({
+        user_id: user.id,
+        media_url: publicUrl,
+        media_type: file.type.startsWith('video/') ? 'video' : 'image',
+        text_overlay: textOverlay || null,
+      });
+    } catch (err: any) {
+      toast({ title: 'Upload failed', description: err?.message || 'Unknown error', variant: 'destructive' });
       setUploading(false);
+      setProgress(0);
       return;
     }
 
-    const { data: { publicUrl } } = supabase.storage.from('stories').getPublicUrl(path);
-
-    await supabase.from('stories').insert({
-      user_id: user.id,
-      media_url: publicUrl,
-      media_type: file.type.startsWith('video/') ? 'video' : 'image',
-      text_overlay: textOverlay || null,
-    });
-
     setUploading(false);
+    setProgress(0);
     setFile(null);
     setPreview('');
     setTextOverlay('');
@@ -106,8 +114,9 @@ const CreateStoryDialog = ({ open, onOpenChange, onCreated }: CreateStoryDialogP
           </div>
 
           <Button onClick={handleSubmit} className="w-full" disabled={!file || uploading}>
-            {uploading ? 'Posting...' : 'Post Story'}
+            {uploading ? `Posting ${progress}%...` : 'Post Story'}
           </Button>
+          {uploading && <Progress value={progress} className="h-1.5" />}
         </div>
       </DialogContent>
     </Dialog>
