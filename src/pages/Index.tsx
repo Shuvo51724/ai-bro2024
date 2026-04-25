@@ -26,16 +26,16 @@ const Index = () => {
   if (!user) return <Navigate to="/login" />;
 
   return (
-    <div className="flex h-screen bg-background">
+    <div className="flex h-[100dvh] bg-background overflow-hidden">
       {/* Left sidebar */}
       <div className={cn(
-        'flex flex-col h-full border-r border-border',
-        'w-full md:w-80 lg:w-96',
+        'flex flex-col h-full',
+        'w-full md:w-80 lg:w-96 md:border-r md:border-border md:shrink-0',
         activeConversation && 'hidden md:flex'
       )}>
         {/* Admin link */}
         {isAdmin && (
-          <Link to="/admin">
+          <Link to="/admin" className="block">
             <Button variant="ghost" size="sm" className="w-full justify-start gap-2 rounded-none border-b border-border text-primary">
               <Shield className="h-4 w-4" /> Admin Dashboard
             </Button>
@@ -51,7 +51,7 @@ const Index = () => {
 
       {/* Right chat area */}
       <div className={cn(
-        'flex-1 h-full',
+        'flex-1 h-full min-w-0',
         !activeConversation && 'hidden md:flex'
       )}>
         {activeConversation ? (
@@ -60,7 +60,7 @@ const Index = () => {
             onBack={() => setActiveConversation(null)}
           />
         ) : (
-          <div className="flex h-full flex-col items-center justify-center text-muted-foreground">
+          <div className="flex h-full flex-col items-center justify-center text-muted-foreground px-6 text-center">
             <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10 mb-4">
               <MessageCircle className="h-10 w-10 text-primary" />
             </div>
