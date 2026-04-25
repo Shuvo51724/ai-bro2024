@@ -10,6 +10,8 @@ import { cn } from '@/lib/utils';
 import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies } from '@/lib/relationship-themes';
 import { AnimatePresence } from 'framer-motion';
 import { compressImage } from '@/lib/image-utils';
+import { uploadWithProgress } from '@/lib/upload-utils';
+import { Progress } from '@/components/ui/progress';
 import ChatHeader from './ChatHeader';
 import MessageBubble, { type ChatMessage } from './MessageBubble';
 import MentionAutocomplete from './MentionAutocomplete';
@@ -62,6 +64,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const participantsRef = useRef<ParticipantProfile[]>([]);
+  const lastTypingSentRef = useRef(0);
+  const typingChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number } | null>(null);
 
   useEffect(() => { participantsRef.current = participants; }, [participants]);
 
@@ -227,15 +232,19 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         if (payload.user_id !== user.id) {
           setIsTyping(true);
           if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
-          typingTimeoutRef.current = setTimeout(() => setIsTyping(false), 2000);
+          // Slightly longer TTL than the throttle window so the indicator
+          // doesn't flicker while the sender keeps typing.
+          typingTimeoutRef.current = setTimeout(() => setIsTyping(false), 3000);
         }
       })
       .subscribe();
+    typingChannelRef.current = typingChannel;
 
     return () => {
       supabase.removeChannel(channel);
       supabase.removeChannel(seenChannel);
       supabase.removeChannel(typingChannel);
+      typingChannelRef.current = null;
     };
   }, [conversationId, user, scrollToBottom, showNotification]);
 
@@ -258,7 +267,12 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   };
 
   const handleTyping = () => {
-    supabase.channel(`typing-${conversationId}`).send({
+    // Throttle outbound typing broadcasts to at most one every 1.5s
+    // to keep realtime traffic low (especially on mobile networks).
+    const now = Date.now();
+    if (now - lastTypingSentRef.current < 1500) return;
+    lastTypingSentRef.current = now;
+    typingChannelRef.current?.send({
       type: 'broadcast',
       event: 'typing',
       payload: { user_id: user?.id },
@@ -275,15 +289,22 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     }
 
     const path = `${user.id}/${Date.now()}-${uploadFile.name}`;
-    const { error } = await supabase.storage.from('message-attachments').upload(path, uploadFile);
-    if (error) {
-      toast({ title: 'Upload failed', description: error.message, variant: 'destructive' });
-      return;
+    setUploadProgress({ name: file.name, percent: 0 });
+    try {
+      const { publicUrl } = await uploadWithProgress(
+        'message-attachments',
+        path,
+        uploadFile,
+        (p) => setUploadProgress({ name: file.name, percent: p.percent })
+      );
+      const isImage = file.type.startsWith('image/');
+      await sendMessage(file.name, isImage ? 'image' : 'file', publicUrl, file.name);
+    } catch (err: any) {
+      toast({ title: 'Upload failed', description: err?.message || 'Unknown error', variant: 'destructive' });
+    } finally {
+      setUploadProgress(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
-    const { data: { publicUrl } } = supabase.storage.from('message-attachments').getPublicUrl(path);
-    const isImage = file.type.startsWith('image/');
-    await sendMessage(file.name, isImage ? 'image' : 'file', publicUrl, file.name);
-    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const handleUnsend = async (msgId: string) => {
@@ -450,6 +471,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0" onClick={() => setReplyTo(null)}>
             <X className="h-3.5 w-3.5" />
           </Button>
+        </div>
+      )}
+
+      {/* Upload progress */}
+      {uploadProgress && (
+        <div className="border-t border-border bg-secondary/20 px-4 py-2">
+          <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+            <span className="truncate pr-2">Uploading {uploadProgress.name}</span>
+            <span>{uploadProgress.percent}%</span>
+          </div>
+          <Progress value={uploadProgress.percent} className="h-1.5" />
         </div>
       )}
 
