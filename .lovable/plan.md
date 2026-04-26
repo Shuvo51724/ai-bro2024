@@ -1,67 +1,49 @@
+# Fix mobile message clipping & overflow in chat
 
-Plan to fix `/admin` access
+## Goal
+Eliminate text clipping, hidden content, and horizontal scrolling in chat on small screens (320–480px), while keeping the desktop layout unchanged.
 
-What I found
-- Your account already exists and already has the `admin` role in the backend.
-- The main problem is likely frontend auth timing, not missing permissions.
-- In `AuthContext`, `isLoading` is turned off before the profile + `has_role('admin')` check finishes.
-- Because of that race, opening `/admin` directly can briefly see `isAdmin = false` and redirect away before the admin check completes.
-- I also saw the recent session was on `/register`, and signup failed with “User already registered”, so the app should guide existing users to sign in instead of retrying registration.
+## What I found
+- `index.html` already has the correct viewport meta — no change needed.
+- `MessageBubble.tsx`:
+  - Bubble uses fixed `max-w-[75%]` (not responsive); no `min-w-0` on the flex parent.
+  - Text uses `break-words overflow-wrap-anywhere` — `overflow-wrap-anywhere` is **not** a real Tailwind class, so long unbroken strings don't wrap.
+  - Reply preview lines use `truncate`, which clips reply content on mobile.
+  - Hover action menu is positioned `-left-20 / -right-20`, which is clipped on mobile and can cause horizontal overflow.
+- `ChatView.tsx`:
+  - Root has no `overflow-x-hidden` / `min-w-0`, so a wide child can introduce horizontal scroll.
+  - ScrollArea uses `p-4` everywhere — leaves less room for bubbles on small screens.
+- `Index.tsx` right pane already has `min-w-0` ✅.
 
-What I’ll build
-1. Fix the auth/admin race condition
-- Update `src/contexts/AuthContext.tsx` so profile loading and admin-role loading complete before auth is marked ready.
-- Remove the current early `setIsLoading(false)` behavior that causes false redirects.
-- Make role fetching deterministic on refresh, direct URL entry, and normal login.
+## Plan
 
-2. Add a proper admin route guard
-- Protect `/admin` with a route-level check instead of relying only on `Admin.tsx`.
-- Behavior:
-  - not logged in → send to `/login` with redirect back to `/admin`
-  - logged in but role still loading → show loader
-  - logged in, not admin → show clear access-denied handling
-  - logged in, admin → open dashboard normally
+### 1. `src/components/chat/MessageBubble.tsx`
+- Outer flex row: add `min-w-0 w-full` so children can shrink.
+- Bubble container: change `max-w-[75%]` → `max-w-[85%] sm:max-w-[70%] min-w-0 w-fit`.
+- Text `<p>`: replace with `break-words whitespace-normal [overflow-wrap:anywhere] [word-break:break-word] text-[15px] sm:text-sm leading-relaxed`.
+- Apply same wrapping to: deleted-message bubble text, reply-preview lines (replace `truncate` with `[overflow-wrap:anywhere] line-clamp-2`), and file-link `<a>` (`break-all`).
+- Reposition hover `⋯` action menu so it never causes overflow: inside the bubble corner on mobile (`top-1 right-1` for mine, `top-1 left-1` for theirs), revert to current outside position from `sm:` breakpoint up.
 
-3. Preserve redirect after login
-- Update login flow so if someone opens `/admin` first, signs in, they return to `/admin` automatically.
-- This makes the admin URL work like a normal protected page.
+### 2. `src/components/chat/ChatView.tsx`
+- Root chat wrapper: add `min-w-0 overflow-x-hidden`.
+- ScrollArea padding: `p-4` → `px-2 sm:px-4 py-3 sm:py-4`.
+- Messages list `<div className="space-y-3">`: add `min-w-0 w-full`.
+- Smart-replies row, reply-preview row, input row: add `min-w-0` to text-bearing flex children to prevent overflow from long names/content.
 
-4. Improve admin visibility in the main UI
-- Keep the admin button visible only for admins, but only after auth/role state has fully resolved.
-- Prevent the current flicker/missing-button issue on initial load.
+### 3. `src/pages/Index.tsx`
+- No change required (`min-w-0` already present on the chat pane).
 
-5. Improve the existing auth UX for this case
-- Update register/login messaging so when signup fails with “User already registered”, the UI clearly pushes the user to sign in.
-- This reduces the confusion that is currently sending you back to registration instead of admin access.
+### 4. Verification
+- `bunx tsc --noEmit` to confirm no TS regressions.
+- Visually confirm at 360×800:
+  - No horizontal scroll on the chat screen.
+  - Long unbroken strings (`aaaaa…`, URLs) wrap inside bubbles.
+  - Sent and received bubbles never exceed 85% of the chat width.
+  - Reply previews show up to 2 wrapped lines instead of being clipped.
+  - The `⋯` action menu is reachable on tap without clipping.
 
-Files to update
-- `src/contexts/AuthContext.tsx`
-- `src/App.tsx`
-- `src/pages/Admin.tsx`
-- `src/pages/Login.tsx`
-- `src/pages/Register.tsx`
-- `src/pages/Index.tsx`
+## Files to edit
+- `src/components/chat/MessageBubble.tsx`
+- `src/components/chat/ChatView.tsx`
 
-Technical details
-```text
-Current problem:
-session found
-  -> setUser(...)
-  -> start fetchProfile()/has_role()
-  -> setIsLoading(false) too early
-  -> /admin sees isAdmin === false
-  -> redirect happens
-  -> admin check finishes too late
-
-Fixed flow:
-session found
-  -> fetch profile + admin role
-  -> set profile/isAdmin
-  -> setIsLoading(false)
-  -> /admin guard decides correctly
-```
-
-Notes
-- No database migration is needed for this fix.
-- No role change is needed; your admin role is already present.
-- The goal is to make direct `/admin` access work reliably after refresh, login, and manual URL entry.
+No DB, no auth, no new dependencies.
