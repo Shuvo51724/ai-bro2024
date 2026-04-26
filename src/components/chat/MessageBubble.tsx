@@ -12,6 +12,14 @@ import { useState } from 'react';
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
+/** m:ss formatter shared with story / inline video previews. */
+export const formatDuration = (sec: number): string => {
+  if (!isFinite(sec) || sec < 0) return '0:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${s.toString().padStart(2, '0')}`;
+};
+
 export interface ChatMessage {
   id: string;
   content: string | null;
@@ -113,6 +121,10 @@ const MessageBubble = ({
   onReply, onUnsend, onDeleteForMe, onScrollToMessage, userId, mentionedUsernames = [],
 }: MessageBubbleProps) => {
   const [imgLightboxOpen, setImgLightboxOpen] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgErrored, setImgErrored] = useState(false);
+  const [videoDuration, setVideoDuration] = useState<number | null>(null);
+  const [videoErrored, setVideoErrored] = useState(false);
 
   const renderStatus = () => {
     if (msg.sender_id !== userId) return null;
@@ -146,6 +158,9 @@ const MessageBubble = ({
   // Image-only messages get a "media card" treatment (no colored bubble).
   const isImageOnly =
     msg.message_type === 'image' && !!msg.file_url && !msg.content && !replyMessage;
+  const isVideoOnly =
+    msg.message_type === 'video' && !!msg.file_url && !msg.content && !replyMessage;
+  const isMediaOnly = isImageOnly || isVideoOnly;
 
   return (
     <motion.div
@@ -195,15 +210,15 @@ const MessageBubble = ({
         <div
           className={cn(
             'rounded-2xl text-[15px] sm:text-sm leading-relaxed min-w-0',
-            isImageOnly
+            isMediaOnly
               ? 'p-1 bg-card shadow-sm'
               : 'px-3.5 sm:px-4 py-2.5',
-            !isImageOnly && (isMine
+            !isMediaOnly && (isMine
               ? 'bg-chat-bubble-sent text-chat-bubble-sent-fg rounded-br-md'
               : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md')
           )}
         >
-          {isGroup && !isMine && !isImageOnly && (
+          {isGroup && !isMine && !isMediaOnly && (
             <p className="text-[11px] font-semibold text-primary mb-0.5">{senderName}</p>
           )}
 
@@ -227,26 +242,47 @@ const MessageBubble = ({
 
           {/* Uploaded image attachment — WhatsApp/Messenger style media card */}
           {msg.message_type === 'image' && msg.file_url && (
-            <div className={cn('relative w-fit max-w-full', isImageOnly ? '' : 'mb-1')}>
+            <div className={cn('relative w-full max-w-[320px] sm:max-w-[420px] md:max-w-[460px]', isImageOnly ? '' : 'mb-1')}>
               <button
                 type="button"
                 onClick={() => setImgLightboxOpen(true)}
                 className={cn(
-                  'block overflow-hidden bg-black/5',
+                  'relative block w-full overflow-hidden bg-muted/40 shadow-md',
                   isImageOnly ? 'rounded-xl' : 'rounded-lg',
                 )}
                 aria-label="Open image"
               >
-                <img
-                  src={msg.file_url}
-                  alt={msg.file_name || 'Image'}
-                  loading="lazy"
-                  decoding="async"
-                  className={cn(
-                    'block h-auto w-auto max-h-[420px] max-w-[260px] sm:max-w-[340px] md:max-w-[380px] object-contain',
-                    isImageOnly ? 'rounded-xl' : 'rounded-lg',
-                  )}
-                />
+                {!imgLoaded && !imgErrored && (
+                  <div className="aspect-[4/3] w-full animate-pulse bg-muted/60" aria-hidden="true" />
+                )}
+                {imgErrored ? (
+                  <div className="flex aspect-[4/3] w-full items-center justify-center bg-muted text-xs text-muted-foreground">
+                    Media unavailable ·{' '}
+                    <a
+                      href={sanitizeUrl(msg.file_url) || '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ml-1 underline"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      Open original
+                    </a>
+                  </div>
+                ) : (
+                  <img
+                    src={msg.file_url}
+                    alt={msg.file_name || 'Image'}
+                    loading="lazy"
+                    decoding="async"
+                    onLoad={() => setImgLoaded(true)}
+                    onError={() => setImgErrored(true)}
+                    className={cn(
+                      'block w-full h-auto max-h-[60vh] object-cover transition-opacity duration-300',
+                      imgLoaded ? 'opacity-100' : 'opacity-0 absolute inset-0',
+                      isImageOnly ? 'rounded-xl' : 'rounded-lg',
+                    )}
+                  />
+                )}
               </button>
 
               {/* Overlay timestamp + status pill (WhatsApp style) */}
@@ -280,6 +316,54 @@ const MessageBubble = ({
             </div>
           )}
 
+          {/* Uploaded video attachment — WhatsApp-style media card */}
+          {msg.message_type === 'video' && msg.file_url && (
+            <div className={cn('relative w-full max-w-[320px] sm:max-w-[420px] md:max-w-[460px]', isVideoOnly ? '' : 'mb-1')}>
+              {videoErrored ? (
+                <div className="flex aspect-video w-full items-center justify-center rounded-xl bg-muted text-xs text-muted-foreground">
+                  Media unavailable ·{' '}
+                  <a
+                    href={sanitizeUrl(msg.file_url) || '#'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ml-1 underline"
+                  >
+                    Open original
+                  </a>
+                </div>
+              ) : (
+                <video
+                  src={msg.file_url}
+                  controls
+                  preload="metadata"
+                  playsInline
+                  onLoadedMetadata={(e) => setVideoDuration((e.target as HTMLVideoElement).duration)}
+                  onError={() => setVideoErrored(true)}
+                  className={cn(
+                    'block w-full h-auto max-h-[60vh] bg-black shadow-md',
+                    isVideoOnly ? 'rounded-xl' : 'rounded-lg',
+                  )}
+                />
+              )}
+              {videoDuration != null && !videoErrored && (
+                <div className="pointer-events-none absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] leading-none text-white">
+                  {formatDuration(videoDuration)}
+                </div>
+              )}
+              <a
+                href={sanitizeUrl(msg.file_url) || '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                download={msg.file_name || true}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-background/85 text-foreground backdrop-blur transition-opacity hover:bg-background sm:opacity-0 sm:group-hover/msg:opacity-100"
+                aria-label="Download video"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          )}
+
           {/* Uploaded file attachment */}
           {msg.message_type === 'file' && msg.file_url && (
             <a
@@ -308,12 +392,22 @@ const MessageBubble = ({
           )}
 
           {/* Footer time/status — hidden when the image media card already shows it */}
-          {!isImageOnly && (
+          {!isMediaOnly && (
             <div className={cn('flex items-center gap-1 mt-1', isMine ? 'justify-end' : 'justify-start')}>
               <span className="text-[10px] opacity-70">
                 {format(new Date(msg.created_at), 'HH:mm')}
               </span>
               {renderStatus()}
+            </div>
+          )}
+
+          {/* Overlay timestamp for video-only cards (image already handled above) */}
+          {isVideoOnly && (
+            <div className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-white">
+              <span className="text-[10px] leading-none">
+                {format(new Date(msg.created_at), 'HH:mm')}
+              </span>
+              <span className="[&_svg]:!text-white">{renderStatus()}</span>
             </div>
           )}
         </div>

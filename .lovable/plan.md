@@ -1,131 +1,79 @@
+# WhatsApp-style media cards, video messages, and richer story playback
+
 ## Goal
-1. Deliver real-time **push/desktop notifications** for every new message and **@mention** across the whole app (not just the currently open chat) and respect **per-user preferences**.
-2. Make uploaded images render like the WhatsApp screenshot: a large, edge-to-edge media card that preserves the original aspect ratio, with an overlaid timestamp/check, tap-to-zoom and download.
+
+Make image, video, and story media in chat feel like WhatsApp / Messenger: large responsive cards, correct aspect ratios, fullscreen lightbox with zoom + download, and proper video controls with visible duration.
 
 ---
 
-## 1. Database — `notification_preferences` table
+## 1. `src/components/chat/MessageBubble.tsx` — bigger image cards + video message support
 
-New migration:
+**Image cards (uploaded `message_type === 'image'`):**
+- Replace the small fixed caps (`max-w-[260px] sm:max-w-[340px] md:max-w-[380px]` + `max-h-[420px] object-contain`) with WhatsApp-style sizing:
+  - `w-full max-w-[320px] sm:max-w-[420px] md:max-w-[460px]`
+  - `max-h-[60vh]` and `object-cover` so the card fills its width while preserving aspect ratio.
+- Render a skeleton (Tailwind `animate-pulse bg-muted/60`) underneath the `<img>` until `onLoad` fires.
+- Keep the timestamp/status overlay pill and the floating Download button.
 
-```sql
-create table public.notification_preferences (
-  user_id uuid primary key references auth.users(id) on delete cascade,
-  enabled boolean not null default true,            -- master switch
-  mentions_only boolean not null default false,     -- only notify on @mentions
-  sound boolean not null default true,              -- play a soft chime
-  desktop boolean not null default true,            -- show OS notification
-  muted_conversations uuid[] not null default '{}', -- per-conversation mute
-  updated_at timestamptz not null default now()
-);
+**New: video message attachments (`message_type === 'video'`):**
+- Render `<video controls preload="metadata" playsInline>` inside the same card frame as images.
+- Same width caps; `max-h-[60vh]`; `bg-black rounded-xl`.
+- Show a bottom-right "duration pill" once `onLoadedMetadata` fires (formatted as `m:ss`).
+- Floating Download button reusing the `<a download>` pattern.
+- Add an `isVideoOnly` branch mirroring `isImageOnly` so video-only messages get the borderless media-card treatment.
 
-alter table public.notification_preferences enable row level security;
-
-create policy "own prefs select" on public.notification_preferences
-  for select using (auth.uid() = user_id);
-create policy "own prefs upsert" on public.notification_preferences
-  for insert with check (auth.uid() = user_id);
-create policy "own prefs update" on public.notification_preferences
-  for update using (auth.uid() = user_id);
-
--- auto-create a row on signup
-create or replace function public.handle_new_user_notification_prefs()
-returns trigger language plpgsql security definer set search_path = public as $$
-begin
-  insert into public.notification_preferences(user_id) values (new.id)
-  on conflict do nothing;
-  return new;
-end;$$;
-
-create trigger on_auth_user_created_notif_prefs
-after insert on auth.users
-for each row execute function public.handle_new_user_notification_prefs();
-```
-
-Backfill existing users with one `INSERT ... SELECT ... ON CONFLICT DO NOTHING`.
+**Skeleton/error state for both image + video:**
+- Track `errored` state; on error show a `bg-muted` fallback card with "Media unavailable" + "Open original" link.
 
 ---
 
-## 2. Global notification listener — `src/hooks/useGlobalMessageNotifications.ts` (new)
+## 2. `src/components/chat/ImageLightbox.tsx` — zoom + smoother UX
 
-Mounted once in `src/pages/Index.tsx` (authenticated shell). Responsibilities:
-
-- Load the user's `notification_preferences` row (and subscribe to updates).
-- Fetch the list of conversation IDs the user belongs to, then open a single Realtime channel that listens to `INSERT` on `public.messages` filtered to those conversations.
-- For each new message **not sent by me**:
-  - Skip if `enabled === false`.
-  - Skip if conversation is in `muted_conversations`.
-  - Detect mention: regex `/@username/i` against my profile username.
-  - If `mentions_only === true` and not a mention → skip.
-  - Skip if it belongs to the **currently focused** conversation (already visible).
-  - Resolve sender name + avatar from `profiles` (cached map).
-  - If `desktop` and tab hidden → fire `new Notification(...)` via the upgraded `useNotifications` hook (icon = sender avatar, body = text or "📷 Photo" / "📎 File", `tag = conv-${conversationId}` so repeats collapse, `data.conversationId` for click-routing).
-  - If `sound` → play a tiny `<audio>` chime (placed in `public/sounds/notify.mp3`, lazy-created `Audio` instance, volume 0.4). For mentions use a slightly different tone or louder.
-  - Click handler focuses window and navigates to `/?c=${conversationId}` (Index reads this param to auto-select).
-
-### Upgrades to `src/hooks/useNotifications.ts`
-- Allow showing a notification even when the tab is **visible** (for mentions / other conversations) — current code blocks this. Add a `force` flag.
-- Support `icon` URL (sender avatar) and `onClick` callback.
-- Don't auto-prompt permission on mount; expose a `requestPermission()` the Settings page calls (better UX than auto-prompt).
+- Add **click-to-zoom** with two zoom levels (1x ↔ 2.5x) via state toggle on image click.
+- Add an explicit **Close (X) button** in the top-right action bar next to Download / Open in new tab (Radix's default close isn't visible).
+- Reset zoom on close.
+- Add a `motion.img` fade-in via framer-motion (already a project dep) for a smoother transition.
 
 ---
 
-## 3. Notification preferences UI
+## 3. `src/components/chat/MediaRenderer.tsx` — better inline image preview
 
-New component `src/components/NotificationSettings.tsx` shown inside the existing `UserProfileSheet` (or a new "Settings" section). Controls:
-- Toggle: **Enable notifications** (also triggers browser permission request).
-- Toggle: **Only notify on @mentions**.
-- Toggle: **Play sound**.
-- Toggle: **Desktop notifications**.
-- Per-conversation mute toggle inside `ChatHeader` ("Mute notifications") writing into `muted_conversations` via `array_append` / `array_remove` (use a small RPC or client-side array merge with optimistic update).
-
-All writes go through a `useNotificationPreferences()` hook that exposes `prefs`, `update(partial)`, `toggleMute(convId)`.
+- Replace the forced `aspectRatio={4 / 3}` + `object-cover` on inline image URLs with `object-contain` + `max-h-[420px]` so portrait images aren't cropped (matches the new bubble behavior).
+- For inline `<video>` previews, add the same duration overlay pill computed on `onLoadedMetadata`.
 
 ---
 
-## 4. WhatsApp/Messenger-style image bubble
+## 4. `src/components/stories/StoryViewer.tsx` — proper video story playback
 
-Update `src/components/chat/MessageBubble.tsx` image branch:
+Current bug: video stories auto-advance after exactly 5s and `controls` fights the auto-progress.
 
-- Replace the cropped `aspectRatio={4/3}` + `object-cover` thumbnail with an aspect-preserving image:
-  - `LazyImage` with **no fixed aspectRatio** (let it use natural ratio). Add `className="object-contain max-h-[420px] w-auto"` and `wrapperClassName="rounded-2xl bg-black/5 max-w-full"`.
-  - Bubble background becomes transparent/padding-less when the message is image-only (no text, no reply): `p-1` with `bg-card` instead of the colored bubble; mirror WhatsApp where the photo is the bubble.
-  - When there's a caption, keep the colored bubble and place the image above the text inside it, full bubble width.
-- Overlay a small pill at bottom-right of the image with timestamp + `renderStatus()` icon (translucent black background, white text) — exactly like the screenshot.
-- Increase responsive max-width: `max-w-[260px] sm:max-w-[340px] md:max-w-[380px]`.
-- Keep the existing tap → `ImageLightbox` and the floating Download button.
-- For multi-line captions, ensure the existing `[overflow-wrap:anywhere]` rules continue to apply.
-
-Optional polish: store `width`/`height` from the `onLoad` event into local state so the placeholder reserves the correct aspect ratio (prevents layout jump) without forcing a crop.
+- For `story.media_type === 'video'`:
+  - Skip the fixed 5s `setTimeout`. Advance on the video's `onEnded`.
+  - Drive the top progress bar from the video's `timeupdate` event (`currentTime / duration` → inline width) instead of the CSS animation.
+  - Keep `autoPlay playsInline`, remove default `controls`, add a minimal control row (play/pause toggle + duration pill in the bottom-right corner).
+  - Pause auto-advance while the video is paused.
+- Image stories keep the current 5s timer logic.
 
 ---
 
-## 5. Cleanup in `ChatView.tsx`
+## 5. Helpers
 
-- Remove the local `showNotification(...)` call from the per-conversation Realtime handler (the new global listener owns this), so notifications are not duplicated and so they fire even when the user is on a different conversation.
-- Keep `scrollToBottom` and seen-marking behavior unchanged.
+- Small `formatDuration(seconds)` helper inside `MessageBubble.tsx` (reused via import in StoryViewer).
+- No new global CSS, no new files, no new dependencies.
 
 ---
 
 ## Files
 
-**Create**
-- `supabase/migrations/<timestamp>_notification_preferences.sql`
-- `src/hooks/useGlobalMessageNotifications.ts`
-- `src/hooks/useNotificationPreferences.ts`
-- `src/components/NotificationSettings.tsx`
-- `public/sounds/notify.mp3` (small royalty-free chime — fetched via curl during implementation)
-
-**Edit**
-- `src/hooks/useNotifications.ts` — add `force`, avatar icon, click routing, drop auto-prompt.
-- `src/pages/Index.tsx` — mount `useGlobalMessageNotifications()`; read `?c=` query param to auto-open a conversation from a notification click.
-- `src/components/chat/ChatView.tsx` — remove inline `showNotification` call.
-- `src/components/chat/ChatHeader.tsx` — add "Mute notifications" toggle for the active conversation.
-- `src/components/chat/UserProfileSheet.tsx` — embed `<NotificationSettings />`.
-- `src/components/chat/MessageBubble.tsx` — new WhatsApp-style image rendering with overlaid timestamp pill.
+**Edit:**
+- `src/components/chat/MessageBubble.tsx`
+- `src/components/chat/MediaRenderer.tsx`
+- `src/components/chat/ImageLightbox.tsx`
+- `src/components/stories/StoryViewer.tsx`
 
 ---
 
-## Verification
-- `bunx tsc --noEmit`
-- Manually: open two browser sessions, send messages from A → B in different conversations and confirm B gets a desktop notification + sound when on a different chat or tab; toggle "mentions only" and verify non-mention messages are suppressed; mute a conversation and verify silence; send an image and confirm it renders large, uncropped, with the timestamp pill overlay.
+## Out of scope
+
+- True pinch-to-zoom with multi-touch gesture math (using a simple click-toggle 1x/2.5x — dependency-free).
+- Server-side video thumbnail generation.
