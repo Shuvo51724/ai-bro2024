@@ -195,11 +195,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             { message_id: msg.id, user_id: user.id },
             { onConflict: 'message_id,user_id' }
           );
-          const senderName = participantsRef.current.find(p => p.user_id === msg.sender_id)?.username || 'Someone';
-          showNotification(senderName, {
-            body: msg.message_type === 'text' ? (msg.content || '') : `Sent a ${msg.message_type}`,
-            tag: `msg-${conversationId}`,
-          });
+          // Desktop/sound notifications are handled globally by useGlobalMessageNotifications.
         }
       })
       .on('postgres_changes', {
