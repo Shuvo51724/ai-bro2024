@@ -400,6 +400,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         onUpdateRelationship={updateRelationship}
         showRelSettings={showRelSettings}
         onShowRelSettings={setShowRelSettings}
+        conversationId={conversationId}
       />
 
       {/* Messages */}
