@@ -21,9 +21,56 @@ export interface MediaEmbed {
   aspectRatio?: number;
   /** human-readable label for fallback cards */
   label: string;
+  /** optional thumbnail image url (e.g. YouTube hqdefault) */
+  thumbnailUrl?: string;
 }
 
-const URL_REGEX = /(https?:\/\/[^\s<>"']+)/gi;
+const URL_REGEX = /(https?:\/\/[^\s<>"')]+)/gi;
+
+const VIDEO_EXT_REGEX = /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i;
+const IMAGE_EXT_REGEX = /\.(jpe?g|png|gif|webp|avif|bmp)(\?|#|$)/i;
+
+/** Extract all http/https URLs found in a text message. */
+export const extractUrls = (text: string): string[] => {
+  const matches = text.match(URL_REGEX);
+  return matches ? Array.from(new Set(matches)) : [];
+};
+
+/** True if the URL points directly to a playable video file. */
+export const isDirectVideoUrl = (rawUrl: string): boolean => {
+  try {
+    const u = new URL(rawUrl);
+    return VIDEO_EXT_REGEX.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+
+/** True if the URL points directly to an image file. */
+export const isDirectImageUrl = (rawUrl: string): boolean => {
+  try {
+    const u = new URL(rawUrl);
+    return IMAGE_EXT_REGEX.test(u.pathname);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Allow only safe URL schemes for href attributes.
+ * Returns the cleaned URL or null when the scheme isn't allowed.
+ */
+export const sanitizeUrl = (raw: string | null | undefined): string | null => {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  try {
+    const u = new URL(trimmed, window.location.origin);
+    if (['http:', 'https:', 'mailto:'].includes(u.protocol)) return u.toString();
+    return null;
+  } catch {
+    return null;
+  }
+};
 
 const youtubeId = (url: URL): string | null => {
   const host = url.hostname.replace(/^www\./, '');
@@ -60,6 +107,7 @@ export const detectEmbed = (rawUrl: string): MediaEmbed | null => {
       url: rawUrl,
       aspectRatio: 16 / 9,
       label: 'YouTube video',
+      thumbnailUrl: `https://i.ytimg.com/vi/${yt}/hqdefault.jpg`,
     };
   }
 
@@ -75,22 +123,21 @@ export const detectEmbed = (rawUrl: string): MediaEmbed | null => {
     };
   }
 
-  // Facebook (video, watch, posts, reels)
+  // Facebook (video, watch, posts, reels) – do NOT iframe; FB blocks third-party embeds.
+  // Render as a clickable card so the link opens reliably in the user's browser/app.
   if (host === 'facebook.com' || host === 'm.facebook.com' || host === 'fb.watch') {
+    const isReel = /\/reels?\//i.test(url.pathname) || /\/share\/r\//i.test(url.pathname);
     return {
       kind: 'facebook',
-      iframeSrc: `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(
-        rawUrl
-      )}&show_text=false`,
       url: rawUrl,
-      aspectRatio: 16 / 9,
-      label: 'Facebook video',
+      label: isReel ? 'Facebook Reel' : 'Facebook video',
     };
   }
 
   // Instagram (reels / posts) – no public iframe API; show link card
   if (host === 'instagram.com') {
-    return { kind: 'instagram', url: rawUrl, label: 'Instagram post' };
+    const isReel = /\/reels?\//i.test(url.pathname);
+    return { kind: 'instagram', url: rawUrl, label: isReel ? 'Instagram Reel' : 'Instagram post' };
   }
 
   // TikTok – no inline iframe without their JS embed; show link card

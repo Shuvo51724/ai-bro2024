@@ -1,49 +1,76 @@
-# Fix mobile message clipping & overflow in chat
 
-## Goal
-Eliminate text clipping, hidden content, and horizontal scrolling in chat on small screens (320–480px), while keeping the desktop layout unchanged.
+# Plan — Modern media + link handling in chat
 
-## What I found
-- `index.html` already has the correct viewport meta — no change needed.
-- `MessageBubble.tsx`:
-  - Bubble uses fixed `max-w-[75%]` (not responsive); no `min-w-0` on the flex parent.
-  - Text uses `break-words overflow-wrap-anywhere` — `overflow-wrap-anywhere` is **not** a real Tailwind class, so long unbroken strings don't wrap.
-  - Reply preview lines use `truncate`, which clips reply content on mobile.
-  - Hover action menu is positioned `-left-20 / -right-20`, which is clipped on mobile and can cause horizontal overflow.
-- `ChatView.tsx`:
-  - Root has no `overflow-x-hidden` / `min-w-0`, so a wide child can introduce horizontal scroll.
-  - ScrollArea uses `p-4` everywhere — leaves less room for bubbles on small screens.
-- `Index.tsx` right pane already has `min-w-0` ✅.
+Goal: make chat media feel like Messenger / WhatsApp — proper image viewing with download, native video playback, smart link previews, and reliable external-link behavior (especially Facebook Reels).
 
-## Plan
+---
 
-### 1. `src/components/chat/MessageBubble.tsx`
-- Outer flex row: add `min-w-0 w-full` so children can shrink.
-- Bubble container: change `max-w-[75%]` → `max-w-[85%] sm:max-w-[70%] min-w-0 w-fit`.
-- Text `<p>`: replace with `break-words whitespace-normal [overflow-wrap:anywhere] [word-break:break-word] text-[15px] sm:text-sm leading-relaxed`.
-- Apply same wrapping to: deleted-message bubble text, reply-preview lines (replace `truncate` with `[overflow-wrap:anywhere] line-clamp-2`), and file-link `<a>` (`break-all`).
-- Reposition hover `⋯` action menu so it never causes overflow: inside the bubble corner on mobile (`top-1 right-1` for mine, `top-1 left-1` for theirs), revert to current outside position from `sm:` breakpoint up.
+## 1. URL + media detection helper — `src/lib/media-utils.ts` (extend)
 
-### 2. `src/components/chat/ChatView.tsx`
-- Root chat wrapper: add `min-w-0 overflow-x-hidden`.
-- ScrollArea padding: `p-4` → `px-2 sm:px-4 py-3 sm:py-4`.
-- Messages list `<div className="space-y-3">`: add `min-w-0 w-full`.
-- Smart-replies row, reply-preview row, input row: add `min-w-0` to text-bearing flex children to prevent overflow from long names/content.
+Add to the existing file:
+- `extractUrls(text)` — return all URLs in a message.
+- `isDirectVideoUrl(url)` — detect `.mp4`, `.webm`, `.mov`, `.m4v` (with or without query string).
+- `isDirectImageUrl(url)` — detect `.jpg/.jpeg/.png/.gif/.webp/.avif`.
+- Update `detectEmbed`:
+  - **Facebook (incl. Reels: `/reel/`, `/reels/`, `fb.watch`, `/share/r/`)** → return embed with **NO `iframeSrc`** (FB blocks third-party iframes reliably). Render as a rich "Open in Facebook" card. This fixes the "not supported" / blank iframe issue.
+  - Keep YouTube + Vimeo as inline iframes.
+  - Add `thumbnailUrl` field. For YouTube use `https://i.ytimg.com/vi/<id>/hqdefault.jpg`. For others leave undefined and let the card fall back to an icon.
+- `sanitizeUrl(raw)` — only allow `http:` / `https:` / `mailto:` schemes; reject `javascript:` etc. Used everywhere we render an `href`.
 
-### 3. `src/pages/Index.tsx`
-- No change required (`min-w-0` already present on the chat pane).
+## 2. New component — `src/components/chat/MediaRenderer.tsx`
 
-### 4. Verification
-- `bunx tsc --noEmit` to confirm no TS regressions.
-- Visually confirm at 360×800:
-  - No horizontal scroll on the chat screen.
-  - Long unbroken strings (`aaaaa…`, URLs) wrap inside bubbles.
-  - Sent and received bubbles never exceed 85% of the chat width.
-  - Reply previews show up to 2 wrapped lines instead of being clipped.
-  - The `⋯` action menu is reachable on tap without clipping.
+Single entry point used by `MessageBubble` for any text message that contains a URL or that has a `file_url`. Responsibilities:
 
-## Files to edit
-- `src/components/chat/MessageBubble.tsx`
-- `src/components/chat/ChatView.tsx`
+- **Direct video URL** → `<video src controls preload="metadata" playsInline className="w-full rounded-lg max-h-[420px] bg-black" />` with a poster fallback and an error state that downgrades to a link card.
+- **Direct image URL inside text** → render via `LazyImage` and wire up the lightbox (see step 4).
+- **Embeddable platform (YouTube/Vimeo)** → keep current `MediaEmbed` iframe behavior.
+- **Facebook / Instagram / TikTok / X / generic link** → rich link card:
+  - Domain + favicon (`https://www.google.com/s2/favicons?domain=<host>&sz=64`)
+  - Title (platform-specific label, e.g. "Facebook Reel", "YouTube video")
+  - Optional thumbnail when known (YouTube)
+  - Primary "Open" button → `<a target="_blank" rel="noopener noreferrer">` using `sanitizeUrl`
+- All cards/links use `target="_blank" rel="noopener noreferrer"` and pass through `sanitizeUrl`.
 
-No DB, no auth, no new dependencies.
+## 3. Update `src/components/chat/MessageBubble.tsx`
+
+- Replace the inline `findFirstEmbed` block with `<MediaRenderer text={msg.content} />` for text messages (handles URL detection, video, embed, link cards in one place).
+- For uploaded image messages (`message_type === 'image'`): wrap `LazyImage` in a button that opens the lightbox; show a small floating download icon button on hover (mobile: always visible) that triggers download.
+- For uploaded file messages keep current link, but route through `sanitizeUrl` and `target="_blank" rel="noopener noreferrer"`.
+- `renderMentions` linkification: when no mention matches, still autolink raw URLs inside the paragraph (separate from the media card) so the user sees the URL as a clickable link too.
+
+## 4. New component — `src/components/chat/ImageLightbox.tsx`
+
+- Built on existing `Dialog` (Radix) so it shares styling and a11y.
+- Props: `src`, `alt`, `open`, `onOpenChange`.
+- Full-screen dark backdrop, image centered with `max-h-[90vh] max-w-[95vw] object-contain`.
+- Top-right action bar:
+  - **Download** — uses `fetch(src) → blob → object URL → <a download>` so cross-origin images still download instead of just opening (handles the CORS-friendly case; falls back to `<a href download target="_blank">` if fetch is blocked).
+  - **Open in new tab** — `<a href={src} target="_blank" rel="noopener noreferrer">`.
+  - **Close** — closes dialog (also via Esc / backdrop click from Radix).
+- Loading spinner while the full-res image loads; error state if it fails.
+
+## 5. Small UX/safety touches
+
+- Add a tiny `useImageDownload(url, filename)` helper inside `ImageLightbox` to avoid duplicating the blob logic.
+- In `MediaRenderer`, gracefully degrade: if `<video>` fires `onError` (e.g., 403/CORS), swap to a link card automatically.
+- Constrain media inside bubbles: `max-w-full`, `rounded-lg`, `overflow-hidden`, no fixed pixel widths — keeps the mobile fix from the previous turn intact.
+
+---
+
+## Files
+
+**Create**
+- `src/components/chat/MediaRenderer.tsx`
+- `src/components/chat/ImageLightbox.tsx`
+
+**Edit**
+- `src/lib/media-utils.ts` — add `extractUrls`, `isDirectVideoUrl`, `isDirectImageUrl`, `sanitizeUrl`, `thumbnailUrl`; drop FB iframe.
+- `src/components/chat/MessageBubble.tsx` — use `MediaRenderer`, add image lightbox + download button, autolink URLs, sanitize file links.
+- (Optional) `src/components/chat/MediaEmbed.tsx` — keep for YT/Vimeo only; `MediaRenderer` will call it for those kinds.
+
+## Out of scope (call out)
+- True server-side Open Graph link previews (title/description/thumbnail for arbitrary URLs) require an edge function + scraping. Not included here; we use platform-aware cards + favicons instead. Happy to add an `og-preview` edge function as a follow-up if you want full OG metadata.
+
+## Verification
+- TypeScript check (`tsc --noEmit`) after the edits.
+- Manual: paste a Facebook Reel link, a YouTube link, a direct `.mp4`, and a generic URL into a chat; tap an uploaded image to confirm lightbox + download work on mobile (390px) and desktop.
