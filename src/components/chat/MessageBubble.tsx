@@ -400,16 +400,6 @@ const MessageBubble = ({
               {renderStatus()}
             </div>
           )}
-
-          {/* Overlay timestamp for video-only cards (image already handled above) */}
-          {isVideoOnly && (
-            <div className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-white">
-              <span className="text-[10px] leading-none">
-                {format(new Date(msg.created_at), 'HH:mm')}
-              </span>
-              <span className="[&_svg]:!text-white">{renderStatus()}</span>
-            </div>
-          )}
         </div>
 
         {/* Seen by avatars (Messenger style) */}
