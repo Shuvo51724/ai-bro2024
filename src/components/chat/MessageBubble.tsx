@@ -1,13 +1,15 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
-import { Check, CheckCheck, Reply, Trash2, Ban } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
 import LazyImage from '@/components/ui/LazyImage';
-import MediaEmbed from './MediaEmbed';
-import { findFirstEmbed } from '@/lib/media-utils';
+import MediaRenderer from './MediaRenderer';
+import ImageLightbox from './ImageLightbox';
+import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
+import { useState } from 'react';
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
@@ -45,21 +47,74 @@ interface MessageBubbleProps {
   mentionedUsernames?: string[];
 }
 
-const renderMentions = (text: string, mentionedUsernames: string[]) => {
-  if (!mentionedUsernames.length) return text;
-  const regex = new RegExp(`(@(?:${mentionedUsernames.join('|')}))`, 'gi');
-  const parts = text.split(regex);
-  return parts.map((part, i) =>
-    regex.test(part) ? (
-      <span key={i} className="font-semibold text-primary">{part}</span>
-    ) : part
-  );
+/**
+ * Render mentions (@username) in primary color and autolink raw URLs.
+ * Plain strings remain plain so wrapping/CSS still works on long lines.
+ */
+const renderMessageContent = (text: string, mentionedUsernames: string[]) => {
+  const urls = new Set(extractUrls(text));
+  const mentionRegex = mentionedUsernames.length
+    ? new RegExp(`(@(?:${mentionedUsernames.join('|')}))`, 'gi')
+    : null;
+
+  // Tokenize on URLs first (so we don't mangle them with the mention regex), then on mentions.
+  const tokenize = (input: string): React.ReactNode[] => {
+    if (!urls.size) return splitMentions(input);
+    const out: React.ReactNode[] = [];
+    // Build a regex that matches any of the URLs found in the text (escaped)
+    const urlPattern = new RegExp(
+      Array.from(urls)
+        .map(u => u.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+        .join('|'),
+      'g'
+    );
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = urlPattern.exec(input)) !== null) {
+      if (match.index > lastIndex) out.push(...splitMentions(input.slice(lastIndex, match.index)));
+      const safe = sanitizeUrl(match[0]);
+      if (safe) {
+        out.push(
+          <a
+            key={`url-${match.index}`}
+            href={safe}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline break-all [overflow-wrap:anywhere] hover:opacity-80"
+          >
+            {match[0]}
+          </a>
+        );
+      } else {
+        out.push(match[0]);
+      }
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < input.length) out.push(...splitMentions(input.slice(lastIndex)));
+    return out;
+  };
+
+  const splitMentions = (input: string): React.ReactNode[] => {
+    if (!mentionRegex) return [input];
+    const parts = input.split(mentionRegex);
+    return parts.map((part, i) =>
+      mentionRegex.test(part) ? (
+        <span key={`m-${i}`} className="font-semibold text-primary">{part}</span>
+      ) : (
+        part
+      )
+    );
+  };
+
+  return tokenize(text);
 };
 
 const MessageBubble = ({
   msg, isMine, isGroup, senderName, replyMessage, seenBy,
   onReply, onUnsend, onDeleteForMe, onScrollToMessage, userId, mentionedUsernames = [],
 }: MessageBubbleProps) => {
+  const [imgLightboxOpen, setImgLightboxOpen] = useState(false);
+
   const renderStatus = () => {
     if (msg.sender_id !== userId) return null;
     switch (msg.status) {
@@ -88,8 +143,6 @@ const MessageBubble = ({
       </motion.div>
     );
   }
-
-  const embed = msg.message_type === 'text' && msg.content ? findFirstEmbed(msg.content) : null;
 
   return (
     <motion.div
@@ -166,30 +219,70 @@ const MessageBubble = ({
             </button>
           )}
 
+          {/* Uploaded image attachment */}
           {msg.message_type === 'image' && msg.file_url && (
-            <LazyImage
-              src={msg.file_url}
-              alt={msg.file_name || 'Image'}
-              wrapperClassName="rounded-lg mb-1 max-w-[260px] sm:max-w-[320px]"
-              aspectRatio={4 / 3}
-              className="object-cover"
-              sizes="(max-width: 640px) 70vw, 320px"
-            />
-          )}
-          {embed && (
-            <div className="mt-1 mb-1 w-full max-w-[260px] sm:max-w-[360px] min-w-0">
-              <MediaEmbed embed={embed} />
+            <div className="relative mb-1 w-fit max-w-full">
+              <button
+                type="button"
+                onClick={() => setImgLightboxOpen(true)}
+                className="block overflow-hidden rounded-lg"
+                aria-label="Open image"
+              >
+                <LazyImage
+                  src={msg.file_url}
+                  alt={msg.file_name || 'Image'}
+                  wrapperClassName="rounded-lg max-w-[260px] sm:max-w-[320px]"
+                  aspectRatio={4 / 3}
+                  className="object-cover"
+                  sizes="(max-width: 640px) 70vw, 320px"
+                />
+              </button>
+              <a
+                href={sanitizeUrl(msg.file_url) || '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                download={msg.file_name || true}
+                onClick={(e) => e.stopPropagation()}
+                className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-background/85 text-foreground backdrop-blur transition-opacity hover:bg-background sm:opacity-0 sm:group-hover/msg:opacity-100"
+                aria-label="Download image"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </a>
+              <ImageLightbox
+                src={msg.file_url}
+                alt={msg.file_name || 'Image'}
+                fileName={msg.file_name || undefined}
+                open={imgLightboxOpen}
+                onOpenChange={setImgLightboxOpen}
+              />
             </div>
           )}
+
+          {/* Uploaded file attachment */}
           {msg.message_type === 'file' && msg.file_url && (
-            <a href={msg.file_url} target="_blank" rel="noreferrer" className="underline text-xs break-all [overflow-wrap:anywhere]">
+            <a
+              href={sanitizeUrl(msg.file_url) || '#'}
+              target="_blank"
+              rel="noopener noreferrer"
+              download={msg.file_name || true}
+              className="underline text-xs break-all [overflow-wrap:anywhere]"
+            >
               📎 {msg.file_name || 'File'}
             </a>
           )}
+
+          {/* Text content with mentions + clickable URLs */}
           {msg.content && msg.message_type === 'text' && (
             <p className="whitespace-normal break-words [overflow-wrap:anywhere] [word-break:break-word]">
-              {renderMentions(msg.content, mentionedUsernames)}
+              {renderMessageContent(msg.content, mentionedUsernames)}
             </p>
+          )}
+
+          {/* Smart media preview for any URL inside a text message */}
+          {msg.message_type === 'text' && msg.content && (
+            <div className="mt-1 w-full max-w-[280px] sm:max-w-[360px] min-w-0">
+              <MediaRenderer text={msg.content} />
+            </div>
           )}
 
           <div className={cn('flex items-center gap-1 mt-1', isMine ? 'justify-end' : 'justify-start')}>
