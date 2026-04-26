@@ -1,11 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
-import { X, ChevronLeft, ChevronRight, Eye } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Eye, Play, Pause } from 'lucide-react';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Tables } from '@/integrations/supabase/types';
 import LazyImage from '@/components/ui/LazyImage';
+import { formatDuration } from '@/components/chat/MessageBubble';
 
 type Story = Tables<'stories'>;
 
@@ -25,7 +26,12 @@ const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
   const { user } = useAuth();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [viewCount, setViewCount] = useState(0);
+  const [videoProgress, setVideoProgress] = useState(0); // 0..1 for active video
+  const [videoDuration, setVideoDuration] = useState<number | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const story = group.stories[currentIndex];
+  const isVideo = story?.media_type === 'video';
 
   useEffect(() => {
     if (!story || !user) return;
@@ -45,16 +51,22 @@ const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
         .then(({ count }) => setViewCount(count || 0));
     }
 
-    // Auto-advance after 5 seconds
-    const timer = setTimeout(() => {
-      if (currentIndex < group.stories.length - 1) {
-        setCurrentIndex(prev => prev + 1);
-      } else {
-        onClose();
-      }
-    }, 5000);
+    // Reset per-story state
+    setVideoProgress(0);
+    setVideoDuration(null);
+    setIsPaused(false);
 
-    return () => clearTimeout(timer);
+    // For images, use a fixed 5s timer. Video stories advance via onEnded.
+    if (story.media_type === 'image') {
+      const timer = setTimeout(() => {
+        if (currentIndex < group.stories.length - 1) {
+          setCurrentIndex(prev => prev + 1);
+        } else {
+          onClose();
+        }
+      }, 5000);
+      return () => clearTimeout(timer);
+    }
   }, [story, currentIndex, user]);
 
   const goNext = () => {
@@ -75,15 +87,29 @@ const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
         <div className="absolute top-4 left-4 right-4 z-10 flex gap-1">
           {group.stories.map((_, i) => (
             <div key={i} className="h-0.5 flex-1 rounded-full bg-foreground/20 overflow-hidden">
-              <div
-                className={cn(
-                  'h-full rounded-full transition-all',
-                  i < currentIndex ? 'w-full bg-foreground/80' :
-                  i === currentIndex ? 'w-full bg-foreground/80 animate-[grow_5s_linear]' :
-                  'w-0'
-                )}
-                style={i === currentIndex ? { animation: 'grow 5s linear forwards' } : undefined}
-              />
+              {(() => {
+                if (i < currentIndex) {
+                  return <div className="h-full w-full rounded-full bg-foreground/80" />;
+                }
+                if (i !== currentIndex) {
+                  return <div className="h-full w-0 rounded-full bg-foreground/80" />;
+                }
+                // Active bar
+                if (isVideo) {
+                  return (
+                    <div
+                      className="h-full rounded-full bg-foreground/80 transition-[width] duration-150 ease-linear"
+                      style={{ width: `${Math.min(100, videoProgress * 100)}%` }}
+                    />
+                  );
+                }
+                return (
+                  <div
+                    className="h-full rounded-full bg-foreground/80"
+                    style={{ animation: 'grow 5s linear forwards' }}
+                  />
+                );
+              })()}
             </div>
           ))}
         </div>
@@ -117,11 +143,25 @@ const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
           >
             {story.media_type === 'video' ? (
               <video
+                ref={videoRef}
                 src={story.media_url}
                 className="max-h-full max-w-full object-contain"
                 autoPlay
                 playsInline
-                controls
+                onLoadedMetadata={(e) => setVideoDuration((e.target as HTMLVideoElement).duration)}
+                onTimeUpdate={(e) => {
+                  const v = e.target as HTMLVideoElement;
+                  if (v.duration > 0) setVideoProgress(v.currentTime / v.duration);
+                }}
+                onPlay={() => setIsPaused(false)}
+                onPause={() => setIsPaused(true)}
+                onEnded={() => {
+                  if (currentIndex < group.stories.length - 1) {
+                    setCurrentIndex(prev => prev + 1);
+                  } else {
+                    onClose();
+                  }
+                }}
               />
             ) : (
               <LazyImage
@@ -141,6 +181,30 @@ const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
             )}
           </motion.div>
         </AnimatePresence>
+
+        {/* Video story controls (play/pause + duration pill) */}
+        {isVideo && (
+          <>
+            <button
+              onClick={() => {
+                const v = videoRef.current;
+                if (!v) return;
+                if (v.paused) v.play(); else v.pause();
+              }}
+              className="absolute bottom-8 left-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-background/70 backdrop-blur-sm hover:bg-background/90"
+              aria-label={isPaused ? 'Play' : 'Pause'}
+            >
+              {isPaused
+                ? <Play className="h-4 w-4 text-foreground" />
+                : <Pause className="h-4 w-4 text-foreground" />}
+            </button>
+            {videoDuration != null && (
+              <div className="pointer-events-none absolute bottom-8 right-4 z-10 rounded-full bg-background/70 px-3 py-1.5 text-xs text-foreground backdrop-blur-sm">
+                {formatDuration(Math.max(0, (videoDuration ?? 0) - (videoDuration ?? 0) * videoProgress))} / {formatDuration(videoDuration)}
+              </div>
+            )}
+          </>
+        )}
 
         {/* Navigation */}
         <button onClick={goPrev} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full p-2 hover:bg-foreground/10">

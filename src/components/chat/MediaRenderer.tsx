@@ -11,6 +11,7 @@ import {
 import LazyImage from '@/components/ui/LazyImage';
 import MediaEmbed from './MediaEmbed';
 import ImageLightbox from './ImageLightbox';
+import { formatDuration } from './MessageBubble';
 
 interface MediaRendererProps {
   /** Free-form text from a chat message; URLs are auto-detected. */
@@ -31,6 +32,7 @@ const hostOf = (raw: string) => {
 const MediaRenderer = ({ text }: MediaRendererProps) => {
   const [videoErrored, setVideoErrored] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [videoDuration, setVideoDuration] = useState<number | null>(null);
 
   const candidate = useMemo(() => {
     const urls = extractUrls(text);
@@ -55,14 +57,22 @@ const MediaRenderer = ({ text }: MediaRendererProps) => {
 
   if (candidate.kind === 'video' && !videoErrored) {
     return (
-      <video
-        src={candidate.url}
-        controls
-        playsInline
-        preload="metadata"
-        onError={() => setVideoErrored(true)}
-        className="mt-1 w-full max-w-full rounded-lg bg-black max-h-[420px]"
-      />
+      <div className="relative mt-1 w-full">
+        <video
+          src={candidate.url}
+          controls
+          playsInline
+          preload="metadata"
+          onLoadedMetadata={(e) => setVideoDuration((e.target as HTMLVideoElement).duration)}
+          onError={() => setVideoErrored(true)}
+          className="w-full max-w-full rounded-lg bg-black max-h-[420px]"
+        />
+        {videoDuration != null && (
+          <div className="pointer-events-none absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] leading-none text-white">
+            {formatDuration(videoDuration)}
+          </div>
+        )}
+      </div>
     );
   }
 
@@ -72,15 +82,14 @@ const MediaRenderer = ({ text }: MediaRendererProps) => {
         <button
           type="button"
           onClick={() => setLightboxOpen(true)}
-          className="mt-1 block w-full overflow-hidden rounded-lg"
+          className="mt-1 block w-full overflow-hidden rounded-lg bg-black/5"
           aria-label="Open image"
         >
           <LazyImage
             src={candidate.url}
             alt="shared image"
-            wrapperClassName="rounded-lg max-w-full"
-            aspectRatio={4 / 3}
-            className="object-cover"
+            wrapperClassName="rounded-lg max-w-full max-h-[420px]"
+            className="object-contain max-h-[420px]"
             sizes="(max-width: 640px) 80vw, 360px"
           />
         </button>
