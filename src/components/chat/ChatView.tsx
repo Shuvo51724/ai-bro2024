@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
-import { useNotifications } from '@/hooks/useNotifications';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -42,7 +41,6 @@ interface SeenRecord {
 const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const { showNotification } = useNotifications();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [deletedForMe, setDeletedForMe] = useState<Set<string>>(new Set());
   const [seenRecords, setSeenRecords] = useState<SeenRecord[]>([]);
@@ -242,7 +240,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       supabase.removeChannel(typingChannel);
       typingChannelRef.current = null;
     };
-  }, [conversationId, user, scrollToBottom, showNotification]);
+  }, [conversationId, user, scrollToBottom]);
 
   const sendMessage = async (content: string, type: 'text' | 'image' | 'file' = 'text', fileUrl?: string, fileName?: string) => {
     if (!user || (!content.trim() && type === 'text')) return;
