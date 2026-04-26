@@ -74,10 +74,10 @@ const MessageBubble = ({
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className={cn('flex', isMine ? 'justify-end' : 'justify-start')}
+        className={cn('flex w-full min-w-0', isMine ? 'justify-end' : 'justify-start')}
       >
-        <div className="max-w-[75%] rounded-2xl px-4 py-2.5 text-sm bg-muted/50 italic text-muted-foreground rounded-br-md">
-          <p className="flex items-center gap-1.5">
+        <div className="max-w-[85%] sm:max-w-[70%] min-w-0 w-fit rounded-2xl px-3.5 sm:px-4 py-2.5 text-[15px] sm:text-sm bg-muted/50 italic text-muted-foreground rounded-br-md">
+          <p className="flex items-center gap-1.5 break-words [overflow-wrap:anywhere]">
             <Ban className="h-3.5 w-3.5" />
             This message was removed
           </p>
@@ -96,7 +96,7 @@ const MessageBubble = ({
       id={`msg-${msg.id}`}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      className={cn('flex group/msg', isMine ? 'justify-end' : 'justify-start')}
+      className={cn('flex group/msg w-full min-w-0', isMine ? 'justify-end' : 'justify-start')}
     >
       {isGroup && !isMine && (
         <Avatar className="h-7 w-7 mr-2 mt-1 shrink-0">
@@ -106,11 +106,13 @@ const MessageBubble = ({
         </Avatar>
       )}
 
-      <div className="relative max-w-[75%]">
-        {/* Context menu */}
+      <div className="relative max-w-[85%] sm:max-w-[70%] min-w-0 w-fit">
+        {/* Context menu — mobile: inside corner, sm+: outside the bubble */}
         <div className={cn(
-          'absolute top-0 opacity-0 group-hover/msg:opacity-100 transition-opacity z-10 flex items-center gap-0.5',
-          isMine ? '-left-20' : '-right-20'
+          'absolute z-10 flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity',
+          isMine
+            ? 'top-1 right-1 sm:top-0 sm:right-auto sm:-left-20'
+            : 'top-1 left-1 sm:top-0 sm:left-auto sm:-right-20'
         )}>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -136,7 +138,7 @@ const MessageBubble = ({
 
         <div
           className={cn(
-            'rounded-2xl px-4 py-2.5 text-sm',
+            'rounded-2xl px-3.5 sm:px-4 py-2.5 text-[15px] sm:text-sm leading-relaxed min-w-0',
             isMine
               ? 'bg-chat-bubble-sent text-chat-bubble-sent-fg rounded-br-md'
               : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md'
@@ -151,14 +153,14 @@ const MessageBubble = ({
             <button
               onClick={() => onScrollToMessage?.(replyMessage.id)}
               className={cn(
-                'w-full text-left rounded-lg px-3 py-1.5 mb-2 border-l-2 border-primary/60 text-[11px] leading-snug',
+                'w-full min-w-0 text-left rounded-lg px-3 py-1.5 mb-2 border-l-2 border-primary/60 text-[11px] leading-snug',
                 isMine ? 'bg-black/10' : 'bg-white/10'
               )}
             >
-              <p className="font-semibold text-primary/80 truncate">
+              <p className="font-semibold text-primary/80 break-words [overflow-wrap:anywhere] line-clamp-1">
                 {replyMessage.sender_id === userId ? 'You' : senderName}
               </p>
-              <p className="truncate opacity-80">
+              <p className="opacity-80 break-words [overflow-wrap:anywhere] line-clamp-2">
                 {replyMessage.is_deleted ? 'This message was removed' : (replyMessage.content || `📎 ${replyMessage.message_type}`)}
               </p>
             </button>
@@ -175,17 +177,17 @@ const MessageBubble = ({
             />
           )}
           {embed && (
-            <div className="mt-1 mb-1 max-w-[280px] sm:max-w-[360px]">
+            <div className="mt-1 mb-1 w-full max-w-[260px] sm:max-w-[360px] min-w-0">
               <MediaEmbed embed={embed} />
             </div>
           )}
           {msg.message_type === 'file' && msg.file_url && (
-            <a href={msg.file_url} target="_blank" rel="noreferrer" className="underline text-xs">
+            <a href={msg.file_url} target="_blank" rel="noreferrer" className="underline text-xs break-all [overflow-wrap:anywhere]">
               📎 {msg.file_name || 'File'}
             </a>
           )}
           {msg.content && msg.message_type === 'text' && (
-            <p className="break-words overflow-wrap-anywhere">
+            <p className="whitespace-normal break-words [overflow-wrap:anywhere] [word-break:break-word]">
               {renderMentions(msg.content, mentionedUsernames)}
             </p>
           )}
