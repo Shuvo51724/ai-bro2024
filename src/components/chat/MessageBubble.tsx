@@ -144,6 +144,10 @@ const MessageBubble = ({
     );
   }
 
+  // Image-only messages get a "media card" treatment (no colored bubble).
+  const isImageOnly =
+    msg.message_type === 'image' && !!msg.file_url && !msg.content && !replyMessage;
+
   return (
     <motion.div
       id={`msg-${msg.id}`}
@@ -191,13 +195,16 @@ const MessageBubble = ({
 
         <div
           className={cn(
-            'rounded-2xl px-3.5 sm:px-4 py-2.5 text-[15px] sm:text-sm leading-relaxed min-w-0',
-            isMine
+            'rounded-2xl text-[15px] sm:text-sm leading-relaxed min-w-0',
+            isImageOnly
+              ? 'p-1 bg-card shadow-sm'
+              : 'px-3.5 sm:px-4 py-2.5',
+            !isImageOnly && (isMine
               ? 'bg-chat-bubble-sent text-chat-bubble-sent-fg rounded-br-md'
-              : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md'
+              : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md')
           )}
         >
-          {isGroup && !isMine && (
+          {isGroup && !isMine && !isImageOnly && (
             <p className="text-[11px] font-semibold text-primary mb-0.5">{senderName}</p>
           )}
 
@@ -219,24 +226,40 @@ const MessageBubble = ({
             </button>
           )}
 
-          {/* Uploaded image attachment */}
+          {/* Uploaded image attachment — WhatsApp/Messenger style media card */}
           {msg.message_type === 'image' && msg.file_url && (
-            <div className="relative mb-1 w-fit max-w-full">
+            <div className={cn('relative w-fit max-w-full', isImageOnly ? '' : 'mb-1')}>
               <button
                 type="button"
                 onClick={() => setImgLightboxOpen(true)}
-                className="block overflow-hidden rounded-lg"
+                className={cn(
+                  'block overflow-hidden bg-black/5',
+                  isImageOnly ? 'rounded-xl' : 'rounded-lg',
+                )}
                 aria-label="Open image"
               >
-                <LazyImage
+                <img
                   src={msg.file_url}
                   alt={msg.file_name || 'Image'}
-                  wrapperClassName="rounded-lg max-w-[260px] sm:max-w-[320px]"
-                  aspectRatio={4 / 3}
-                  className="object-cover"
-                  sizes="(max-width: 640px) 70vw, 320px"
+                  loading="lazy"
+                  decoding="async"
+                  className={cn(
+                    'block h-auto w-auto max-h-[420px] max-w-[260px] sm:max-w-[340px] md:max-w-[380px] object-contain',
+                    isImageOnly ? 'rounded-xl' : 'rounded-lg',
+                  )}
                 />
               </button>
+
+              {/* Overlay timestamp + status pill (WhatsApp style) */}
+              {isImageOnly && (
+                <div className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-white">
+                  <span className="text-[10px] leading-none">
+                    {format(new Date(msg.created_at), 'HH:mm')}
+                  </span>
+                  <span className="[&_svg]:!text-white">{renderStatus()}</span>
+                </div>
+              )}
+
               <a
                 href={sanitizeUrl(msg.file_url) || '#'}
                 target="_blank"
@@ -285,12 +308,15 @@ const MessageBubble = ({
             </div>
           )}
 
-          <div className={cn('flex items-center gap-1 mt-1', isMine ? 'justify-end' : 'justify-start')}>
-            <span className="text-[10px] opacity-70">
-              {format(new Date(msg.created_at), 'HH:mm')}
-            </span>
-            {renderStatus()}
-          </div>
+          {/* Footer time/status — hidden when the image media card already shows it */}
+          {!isImageOnly && (
+            <div className={cn('flex items-center gap-1 mt-1', isMine ? 'justify-end' : 'justify-start')}>
+              <span className="text-[10px] opacity-70">
+                {format(new Date(msg.created_at), 'HH:mm')}
+              </span>
+              {renderStatus()}
+            </div>
+          )}
         </div>
 
         {/* Seen by avatars (Messenger style) */}
