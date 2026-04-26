@@ -393,7 +393,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const visibleMessages = messages.filter(m => !deletedForMe.has(m.id));
 
   return (
-    <div className={cn('flex h-full flex-col', themeClass)} style={!isGroup ? { backgroundColor: 'hsl(var(--chat-bg))' } : undefined}>
+    <div className={cn('flex h-full flex-col min-w-0 overflow-x-hidden', themeClass)} style={!isGroup ? { backgroundColor: 'hsl(var(--chat-bg))' } : undefined}>
       <ChatHeader
         isGroup={isGroup}
         groupName={groupName}
@@ -409,8 +409,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       />
 
       {/* Messages */}
-      <ScrollArea className="flex-1 p-4 scrollbar-thin">
-        <div className="space-y-3">
+      <ScrollArea className="flex-1 px-2 sm:px-4 py-3 sm:py-4 scrollbar-thin">
+        <div className="space-y-3 min-w-0 w-full">
           <AnimatePresence>
             {visibleMessages.map((msg) => {
               const isMine = msg.sender_id === user?.id;
@@ -444,7 +444,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       </ScrollArea>
 
       {/* Smart replies */}
-      <div className="flex gap-2 px-4 py-2 overflow-x-auto scrollbar-thin">
+      <div className="flex gap-2 px-2 sm:px-4 py-2 overflow-x-auto scrollbar-thin min-w-0">
         {smartReplies.map((reply) => (
           <button
             key={reply}
@@ -458,13 +458,13 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
       {/* Reply preview */}
       {replyTo && (
-        <div className="flex items-center gap-2 px-4 py-2 bg-secondary/30 border-t border-border">
+        <div className="flex items-center gap-2 px-3 sm:px-4 py-2 bg-secondary/30 border-t border-border min-w-0">
           <Reply className="h-4 w-4 text-primary shrink-0" />
           <div className="flex-1 min-w-0 text-xs">
-            <p className="font-medium text-primary">
+            <p className="font-medium text-primary break-words [overflow-wrap:anywhere] line-clamp-1">
               Replying to {replyTo.sender_id === user?.id ? 'yourself' : getSenderName(replyTo.sender_id)}
             </p>
-            <p className="truncate text-muted-foreground">
+            <p className="text-muted-foreground break-words [overflow-wrap:anywhere] line-clamp-2">
               {replyTo.content || `📎 ${replyTo.message_type}`}
             </p>
           </div>
@@ -476,17 +476,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
       {/* Upload progress */}
       {uploadProgress && (
-        <div className="border-t border-border bg-secondary/20 px-4 py-2">
-          <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span className="truncate pr-2">Uploading {uploadProgress.name}</span>
-            <span>{uploadProgress.percent}%</span>
+        <div className="border-t border-border bg-secondary/20 px-3 sm:px-4 py-2 min-w-0">
+          <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground min-w-0">
+            <span className="truncate min-w-0 flex-1">Uploading {uploadProgress.name}</span>
+            <span className="shrink-0">{uploadProgress.percent}%</span>
           </div>
           <Progress value={uploadProgress.percent} className="h-1.5" />
         </div>
       )}
 
       {/* Input area */}
-      <div className="border-t border-border bg-card p-3 relative">
+      <div className="border-t border-border bg-card p-2.5 sm:p-3 relative min-w-0">
         <MentionAutocomplete
           inputValue={newMessage}
           cursorPosition={cursorPos}
@@ -495,19 +495,19 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           visible={showMentions}
         />
 
-        <div className="flex gap-1 mb-2">
+        <div className="flex gap-1 mb-2 overflow-x-auto scrollbar-thin">
           {quickEmojis.map((emoji) => (
             <button
               key={emoji}
               onClick={() => setNewMessage(prev => prev + emoji)}
-              className="rounded-md p-1.5 hover:bg-secondary transition-colors text-lg active:scale-90"
+              className="shrink-0 rounded-md p-1.5 hover:bg-secondary transition-colors text-lg active:scale-90"
             >
               {emoji}
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 min-w-0">
           <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => fileInputRef.current?.click()}>
             <Paperclip className="h-4 w-4" />
           </Button>
@@ -523,7 +523,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                 sendMessage(newMessage);
               }
             }}
-            className="bg-secondary/50 border-0"
+            className="bg-secondary/50 border-0 min-w-0 flex-1 text-base sm:text-sm"
           />
           <Button
             size="icon"
