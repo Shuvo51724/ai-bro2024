@@ -227,6 +227,39 @@ export type Database = {
           },
         ]
       }
+      notification_preferences: {
+        Row: {
+          created_at: string
+          desktop: boolean
+          enabled: boolean
+          mentions_only: boolean
+          muted_conversations: string[]
+          sound: boolean
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          desktop?: boolean
+          enabled?: boolean
+          mentions_only?: boolean
+          muted_conversations?: string[]
+          sound?: boolean
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          desktop?: boolean
+          enabled?: boolean
+          mentions_only?: boolean
+          muted_conversations?: string[]
+          sound?: boolean
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null

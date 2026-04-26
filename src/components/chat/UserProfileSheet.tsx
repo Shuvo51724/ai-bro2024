@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Camera, Copy, Check } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
+import NotificationSettings from '@/components/NotificationSettings';
 
 interface UserProfileSheetProps {
   open: boolean;
@@ -127,6 +128,8 @@ const UserProfileSheet = ({ open, onOpenChange }: UserProfileSheetProps) => {
           <Button onClick={handleSave} className="w-full" disabled={saving}>
             {saving ? 'Saving...' : 'Save changes'}
           </Button>
+
+          <NotificationSettings />
         </div>
       </SheetContent>
     </Sheet>

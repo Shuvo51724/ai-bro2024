@@ -1,11 +1,13 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { ArrowLeft, Users, User, Settings2 } from 'lucide-react';
+import { ArrowLeft, Users, User, Settings2, Bell, BellOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { relationshipThemeClass, relationshipLabels } from '@/lib/relationship-themes';
 import type { Tables, Database } from '@/integrations/supabase/types';
+import { useNotificationPreferences } from '@/hooks/useNotificationPreferences';
+import { useToast } from '@/hooks/use-toast';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -21,13 +23,23 @@ interface ChatHeaderProps {
   onUpdateRelationship: (rel: RelationshipType) => void;
   showRelSettings: boolean;
   onShowRelSettings: (show: boolean) => void;
+  conversationId: string;
 }
 
 const ChatHeader = ({
   isGroup, groupName, otherUser, participants, isTyping, relationship,
   onBack, onViewProfile, onUpdateRelationship, showRelSettings, onShowRelSettings,
+  conversationId,
 }: ChatHeaderProps) => {
   const onlineCount = participants.filter(p => p.is_online).length;
+  const { isMuted, toggleMute } = useNotificationPreferences();
+  const { toast } = useToast();
+  const muted = isMuted(conversationId);
+
+  const handleToggleMute = async () => {
+    const nowMuted = await toggleMute(conversationId);
+    toast({ title: nowMuted ? 'Muted' : 'Unmuted', description: nowMuted ? 'No alerts for this chat.' : 'You will be notified again.' });
+  };
 
   const typingIndicator = (
     <span className="text-typing flex items-center gap-1">
@@ -47,6 +59,16 @@ const ChatHeader = ({
           <ArrowLeft className="h-4 w-4" />
         </Button>
       )}
+
+      <Button
+        variant="ghost"
+        size="icon"
+        className="h-8 w-8 shrink-0"
+        onClick={handleToggleMute}
+        title={muted ? 'Unmute notifications' : 'Mute notifications'}
+      >
+        {muted ? <BellOff className="h-4 w-4 text-muted-foreground" /> : <Bell className="h-4 w-4" />}
+      </Button>
 
       {isGroup ? (
         <>

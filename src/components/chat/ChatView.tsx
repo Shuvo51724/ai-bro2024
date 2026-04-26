@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
-import { useNotifications } from '@/hooks/useNotifications';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -42,7 +41,6 @@ interface SeenRecord {
 const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
-  const { showNotification } = useNotifications();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [deletedForMe, setDeletedForMe] = useState<Set<string>>(new Set());
   const [seenRecords, setSeenRecords] = useState<SeenRecord[]>([]);
@@ -195,11 +193,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             { message_id: msg.id, user_id: user.id },
             { onConflict: 'message_id,user_id' }
           );
-          const senderName = participantsRef.current.find(p => p.user_id === msg.sender_id)?.username || 'Someone';
-          showNotification(senderName, {
-            body: msg.message_type === 'text' ? (msg.content || '') : `Sent a ${msg.message_type}`,
-            tag: `msg-${conversationId}`,
-          });
+          // Desktop/sound notifications are handled globally by useGlobalMessageNotifications.
         }
       })
       .on('postgres_changes', {
@@ -246,7 +240,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       supabase.removeChannel(typingChannel);
       typingChannelRef.current = null;
     };
-  }, [conversationId, user, scrollToBottom, showNotification]);
+  }, [conversationId, user, scrollToBottom]);
 
   const sendMessage = async (content: string, type: 'text' | 'image' | 'file' = 'text', fileUrl?: string, fileName?: string) => {
     if (!user || (!content.trim() && type === 'text')) return;
@@ -406,6 +400,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         onUpdateRelationship={updateRelationship}
         showRelSettings={showRelSettings}
         onShowRelSettings={setShowRelSettings}
+        conversationId={conversationId}
       />
 
       {/* Messages */}

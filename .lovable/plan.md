@@ -1,76 +1,131 @@
-
-# Plan — Modern media + link handling in chat
-
-Goal: make chat media feel like Messenger / WhatsApp — proper image viewing with download, native video playback, smart link previews, and reliable external-link behavior (especially Facebook Reels).
+## Goal
+1. Deliver real-time **push/desktop notifications** for every new message and **@mention** across the whole app (not just the currently open chat) and respect **per-user preferences**.
+2. Make uploaded images render like the WhatsApp screenshot: a large, edge-to-edge media card that preserves the original aspect ratio, with an overlaid timestamp/check, tap-to-zoom and download.
 
 ---
 
-## 1. URL + media detection helper — `src/lib/media-utils.ts` (extend)
+## 1. Database — `notification_preferences` table
 
-Add to the existing file:
-- `extractUrls(text)` — return all URLs in a message.
-- `isDirectVideoUrl(url)` — detect `.mp4`, `.webm`, `.mov`, `.m4v` (with or without query string).
-- `isDirectImageUrl(url)` — detect `.jpg/.jpeg/.png/.gif/.webp/.avif`.
-- Update `detectEmbed`:
-  - **Facebook (incl. Reels: `/reel/`, `/reels/`, `fb.watch`, `/share/r/`)** → return embed with **NO `iframeSrc`** (FB blocks third-party iframes reliably). Render as a rich "Open in Facebook" card. This fixes the "not supported" / blank iframe issue.
-  - Keep YouTube + Vimeo as inline iframes.
-  - Add `thumbnailUrl` field. For YouTube use `https://i.ytimg.com/vi/<id>/hqdefault.jpg`. For others leave undefined and let the card fall back to an icon.
-- `sanitizeUrl(raw)` — only allow `http:` / `https:` / `mailto:` schemes; reject `javascript:` etc. Used everywhere we render an `href`.
+New migration:
 
-## 2. New component — `src/components/chat/MediaRenderer.tsx`
+```sql
+create table public.notification_preferences (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  enabled boolean not null default true,            -- master switch
+  mentions_only boolean not null default false,     -- only notify on @mentions
+  sound boolean not null default true,              -- play a soft chime
+  desktop boolean not null default true,            -- show OS notification
+  muted_conversations uuid[] not null default '{}', -- per-conversation mute
+  updated_at timestamptz not null default now()
+);
 
-Single entry point used by `MessageBubble` for any text message that contains a URL or that has a `file_url`. Responsibilities:
+alter table public.notification_preferences enable row level security;
 
-- **Direct video URL** → `<video src controls preload="metadata" playsInline className="w-full rounded-lg max-h-[420px] bg-black" />` with a poster fallback and an error state that downgrades to a link card.
-- **Direct image URL inside text** → render via `LazyImage` and wire up the lightbox (see step 4).
-- **Embeddable platform (YouTube/Vimeo)** → keep current `MediaEmbed` iframe behavior.
-- **Facebook / Instagram / TikTok / X / generic link** → rich link card:
-  - Domain + favicon (`https://www.google.com/s2/favicons?domain=<host>&sz=64`)
-  - Title (platform-specific label, e.g. "Facebook Reel", "YouTube video")
-  - Optional thumbnail when known (YouTube)
-  - Primary "Open" button → `<a target="_blank" rel="noopener noreferrer">` using `sanitizeUrl`
-- All cards/links use `target="_blank" rel="noopener noreferrer"` and pass through `sanitizeUrl`.
+create policy "own prefs select" on public.notification_preferences
+  for select using (auth.uid() = user_id);
+create policy "own prefs upsert" on public.notification_preferences
+  for insert with check (auth.uid() = user_id);
+create policy "own prefs update" on public.notification_preferences
+  for update using (auth.uid() = user_id);
 
-## 3. Update `src/components/chat/MessageBubble.tsx`
+-- auto-create a row on signup
+create or replace function public.handle_new_user_notification_prefs()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.notification_preferences(user_id) values (new.id)
+  on conflict do nothing;
+  return new;
+end;$$;
 
-- Replace the inline `findFirstEmbed` block with `<MediaRenderer text={msg.content} />` for text messages (handles URL detection, video, embed, link cards in one place).
-- For uploaded image messages (`message_type === 'image'`): wrap `LazyImage` in a button that opens the lightbox; show a small floating download icon button on hover (mobile: always visible) that triggers download.
-- For uploaded file messages keep current link, but route through `sanitizeUrl` and `target="_blank" rel="noopener noreferrer"`.
-- `renderMentions` linkification: when no mention matches, still autolink raw URLs inside the paragraph (separate from the media card) so the user sees the URL as a clickable link too.
+create trigger on_auth_user_created_notif_prefs
+after insert on auth.users
+for each row execute function public.handle_new_user_notification_prefs();
+```
 
-## 4. New component — `src/components/chat/ImageLightbox.tsx`
+Backfill existing users with one `INSERT ... SELECT ... ON CONFLICT DO NOTHING`.
 
-- Built on existing `Dialog` (Radix) so it shares styling and a11y.
-- Props: `src`, `alt`, `open`, `onOpenChange`.
-- Full-screen dark backdrop, image centered with `max-h-[90vh] max-w-[95vw] object-contain`.
-- Top-right action bar:
-  - **Download** — uses `fetch(src) → blob → object URL → <a download>` so cross-origin images still download instead of just opening (handles the CORS-friendly case; falls back to `<a href download target="_blank">` if fetch is blocked).
-  - **Open in new tab** — `<a href={src} target="_blank" rel="noopener noreferrer">`.
-  - **Close** — closes dialog (also via Esc / backdrop click from Radix).
-- Loading spinner while the full-res image loads; error state if it fails.
+---
 
-## 5. Small UX/safety touches
+## 2. Global notification listener — `src/hooks/useGlobalMessageNotifications.ts` (new)
 
-- Add a tiny `useImageDownload(url, filename)` helper inside `ImageLightbox` to avoid duplicating the blob logic.
-- In `MediaRenderer`, gracefully degrade: if `<video>` fires `onError` (e.g., 403/CORS), swap to a link card automatically.
-- Constrain media inside bubbles: `max-w-full`, `rounded-lg`, `overflow-hidden`, no fixed pixel widths — keeps the mobile fix from the previous turn intact.
+Mounted once in `src/pages/Index.tsx` (authenticated shell). Responsibilities:
+
+- Load the user's `notification_preferences` row (and subscribe to updates).
+- Fetch the list of conversation IDs the user belongs to, then open a single Realtime channel that listens to `INSERT` on `public.messages` filtered to those conversations.
+- For each new message **not sent by me**:
+  - Skip if `enabled === false`.
+  - Skip if conversation is in `muted_conversations`.
+  - Detect mention: regex `/@username/i` against my profile username.
+  - If `mentions_only === true` and not a mention → skip.
+  - Skip if it belongs to the **currently focused** conversation (already visible).
+  - Resolve sender name + avatar from `profiles` (cached map).
+  - If `desktop` and tab hidden → fire `new Notification(...)` via the upgraded `useNotifications` hook (icon = sender avatar, body = text or "📷 Photo" / "📎 File", `tag = conv-${conversationId}` so repeats collapse, `data.conversationId` for click-routing).
+  - If `sound` → play a tiny `<audio>` chime (placed in `public/sounds/notify.mp3`, lazy-created `Audio` instance, volume 0.4). For mentions use a slightly different tone or louder.
+  - Click handler focuses window and navigates to `/?c=${conversationId}` (Index reads this param to auto-select).
+
+### Upgrades to `src/hooks/useNotifications.ts`
+- Allow showing a notification even when the tab is **visible** (for mentions / other conversations) — current code blocks this. Add a `force` flag.
+- Support `icon` URL (sender avatar) and `onClick` callback.
+- Don't auto-prompt permission on mount; expose a `requestPermission()` the Settings page calls (better UX than auto-prompt).
+
+---
+
+## 3. Notification preferences UI
+
+New component `src/components/NotificationSettings.tsx` shown inside the existing `UserProfileSheet` (or a new "Settings" section). Controls:
+- Toggle: **Enable notifications** (also triggers browser permission request).
+- Toggle: **Only notify on @mentions**.
+- Toggle: **Play sound**.
+- Toggle: **Desktop notifications**.
+- Per-conversation mute toggle inside `ChatHeader` ("Mute notifications") writing into `muted_conversations` via `array_append` / `array_remove` (use a small RPC or client-side array merge with optimistic update).
+
+All writes go through a `useNotificationPreferences()` hook that exposes `prefs`, `update(partial)`, `toggleMute(convId)`.
+
+---
+
+## 4. WhatsApp/Messenger-style image bubble
+
+Update `src/components/chat/MessageBubble.tsx` image branch:
+
+- Replace the cropped `aspectRatio={4/3}` + `object-cover` thumbnail with an aspect-preserving image:
+  - `LazyImage` with **no fixed aspectRatio** (let it use natural ratio). Add `className="object-contain max-h-[420px] w-auto"` and `wrapperClassName="rounded-2xl bg-black/5 max-w-full"`.
+  - Bubble background becomes transparent/padding-less when the message is image-only (no text, no reply): `p-1` with `bg-card` instead of the colored bubble; mirror WhatsApp where the photo is the bubble.
+  - When there's a caption, keep the colored bubble and place the image above the text inside it, full bubble width.
+- Overlay a small pill at bottom-right of the image with timestamp + `renderStatus()` icon (translucent black background, white text) — exactly like the screenshot.
+- Increase responsive max-width: `max-w-[260px] sm:max-w-[340px] md:max-w-[380px]`.
+- Keep the existing tap → `ImageLightbox` and the floating Download button.
+- For multi-line captions, ensure the existing `[overflow-wrap:anywhere]` rules continue to apply.
+
+Optional polish: store `width`/`height` from the `onLoad` event into local state so the placeholder reserves the correct aspect ratio (prevents layout jump) without forcing a crop.
+
+---
+
+## 5. Cleanup in `ChatView.tsx`
+
+- Remove the local `showNotification(...)` call from the per-conversation Realtime handler (the new global listener owns this), so notifications are not duplicated and so they fire even when the user is on a different conversation.
+- Keep `scrollToBottom` and seen-marking behavior unchanged.
 
 ---
 
 ## Files
 
 **Create**
-- `src/components/chat/MediaRenderer.tsx`
-- `src/components/chat/ImageLightbox.tsx`
+- `supabase/migrations/<timestamp>_notification_preferences.sql`
+- `src/hooks/useGlobalMessageNotifications.ts`
+- `src/hooks/useNotificationPreferences.ts`
+- `src/components/NotificationSettings.tsx`
+- `public/sounds/notify.mp3` (small royalty-free chime — fetched via curl during implementation)
 
 **Edit**
-- `src/lib/media-utils.ts` — add `extractUrls`, `isDirectVideoUrl`, `isDirectImageUrl`, `sanitizeUrl`, `thumbnailUrl`; drop FB iframe.
-- `src/components/chat/MessageBubble.tsx` — use `MediaRenderer`, add image lightbox + download button, autolink URLs, sanitize file links.
-- (Optional) `src/components/chat/MediaEmbed.tsx` — keep for YT/Vimeo only; `MediaRenderer` will call it for those kinds.
+- `src/hooks/useNotifications.ts` — add `force`, avatar icon, click routing, drop auto-prompt.
+- `src/pages/Index.tsx` — mount `useGlobalMessageNotifications()`; read `?c=` query param to auto-open a conversation from a notification click.
+- `src/components/chat/ChatView.tsx` — remove inline `showNotification` call.
+- `src/components/chat/ChatHeader.tsx` — add "Mute notifications" toggle for the active conversation.
+- `src/components/chat/UserProfileSheet.tsx` — embed `<NotificationSettings />`.
+- `src/components/chat/MessageBubble.tsx` — new WhatsApp-style image rendering with overlaid timestamp pill.
 
-## Out of scope (call out)
-- True server-side Open Graph link previews (title/description/thumbnail for arbitrary URLs) require an edge function + scraping. Not included here; we use platform-aware cards + favicons instead. Happy to add an `og-preview` edge function as a follow-up if you want full OG metadata.
+---
 
 ## Verification
-- TypeScript check (`tsc --noEmit`) after the edits.
-- Manual: paste a Facebook Reel link, a YouTube link, a direct `.mp4`, and a generic URL into a chat; tap an uploaded image to confirm lightbox + download work on mobile (390px) and desktop.
+- `bunx tsc --noEmit`
+- Manually: open two browser sessions, send messages from A → B in different conversations and confirm B gets a desktop notification + sound when on a different chat or tab; toggle "mentions only" and verify non-mention messages are suppressed; mute a conversation and verify silence; send an image and confirm it renders large, uncropped, with the timestamp pill overlay.

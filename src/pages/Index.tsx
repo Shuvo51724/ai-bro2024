@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Navigate, Link } from 'react-router-dom';
 import ConversationList from '@/components/chat/ConversationList';
@@ -7,10 +7,17 @@ import StoriesBar from '@/components/stories/StoriesBar';
 import { MessageCircle, Shield } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { useGlobalMessageNotifications } from '@/hooks/useGlobalMessageNotifications';
 
 const Index = () => {
   const { user, isLoading, isAdmin } = useAuth();
   const [activeConversation, setActiveConversation] = useState<string | null>(null);
+
+  const openConversation = useCallback((id: string) => {
+    setActiveConversation(id);
+  }, []);
+
+  useGlobalMessageNotifications(activeConversation, openConversation);
 
   if (isLoading) {
     return (
