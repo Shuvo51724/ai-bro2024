@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Download, ExternalLink, Loader2 } from 'lucide-react';
+import { Download, ExternalLink, Loader2, X } from 'lucide-react';
+import { motion } from 'framer-motion';
 import { sanitizeUrl } from '@/lib/media-utils';
 import { useToast } from '@/hooks/use-toast';
 
@@ -34,13 +35,15 @@ const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange }: Ima
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
   const safeSrc = sanitizeUrl(src);
 
-  // Reset load state whenever a new image opens
+  // Reset load + zoom state whenever a new image opens
   useEffect(() => {
     if (open) {
       setLoaded(false);
       setErrored(false);
+      setZoomed(false);
     }
   }, [open, src]);
 
@@ -100,10 +103,19 @@ const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange }: Ima
           >
             <ExternalLink className="h-4 w-4" />
           </a>
+          <Button
+            size="icon"
+            variant="secondary"
+            className="h-9 w-9 rounded-full bg-background/80 backdrop-blur"
+            onClick={() => onOpenChange(false)}
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </Button>
         </div>
 
         {/* Image */}
-        <div className="flex h-full w-full items-center justify-center p-4">
+        <div className="flex h-full w-full items-center justify-center overflow-auto p-4">
           {!loaded && !errored && (
             <Loader2 className="h-8 w-8 animate-spin text-white/80" />
           )}
@@ -120,12 +132,16 @@ const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange }: Ima
               </a>
             </div>
           ) : (
-            <img
+            <motion.img
               src={safeSrc}
               alt={alt}
               onLoad={() => setLoaded(true)}
               onError={() => setErrored(true)}
-              className="max-h-[90vh] max-w-[95vw] rounded-md object-contain"
+              onClick={() => setZoomed((z) => !z)}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: loaded ? 1 : 0, scale: zoomed ? 2.5 : 1 }}
+              transition={{ duration: 0.25, ease: 'easeOut' }}
+              className={`max-h-[90vh] max-w-[95vw] select-none rounded-md object-contain ${zoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'}`}
               draggable={false}
             />
           )}
