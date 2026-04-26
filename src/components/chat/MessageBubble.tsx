@@ -5,7 +5,6 @@ import { Check, CheckCheck, Reply, Trash2, Ban, Download } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
-import LazyImage from '@/components/ui/LazyImage';
 import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
