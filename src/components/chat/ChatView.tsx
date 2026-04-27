@@ -532,31 +532,52 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         </div>
 
         <div className="flex items-center gap-2 min-w-0">
-          <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => fileInputRef.current?.click()}>
-            <Paperclip className="h-4 w-4" />
-          </Button>
-          <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
-          <Input
-            ref={inputRef}
-            placeholder={isGroup ? 'Type a message... Use @ to mention' : 'Type a message...'}
-            value={newMessage}
-            onChange={handleInputChange}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                sendMessage(newMessage);
-              }
-            }}
-            className="bg-secondary/50 border-0 min-w-0 flex-1 text-base sm:text-sm"
-          />
-          <Button
-            size="icon"
-            className="h-9 w-9 shrink-0 rounded-full"
-            onClick={() => sendMessage(newMessage)}
-            disabled={!newMessage.trim()}
-          >
-            <Send className="h-4 w-4" />
-          </Button>
+          {recording ? (
+            <VoiceRecorder
+              onSend={handleSendVoice}
+              onCancel={() => setRecording(false)}
+            />
+          ) : (
+            <>
+              <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => fileInputRef.current?.click()}>
+                <Paperclip className="h-4 w-4" />
+              </Button>
+              <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
+              <Input
+                ref={inputRef}
+                placeholder={isGroup ? 'Type a message... Use @ to mention' : 'Type a message...'}
+                value={newMessage}
+                onChange={handleInputChange}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage(newMessage);
+                  }
+                }}
+                className="bg-secondary/50 border-0 min-w-0 flex-1 text-base sm:text-sm"
+              />
+              {newMessage.trim() ? (
+                <Button
+                  size="icon"
+                  className="h-9 w-9 shrink-0 rounded-full"
+                  onClick={() => sendMessage(newMessage)}
+                >
+                  <Send className="h-4 w-4" />
+                </Button>
+              ) : (
+                <Button
+                  size="icon"
+                  variant="secondary"
+                  className="h-9 w-9 shrink-0 rounded-full"
+                  onClick={() => setRecording(true)}
+                  aria-label="Record voice message"
+                  title="Record voice message"
+                >
+                  <Mic className="h-4 w-4" />
+                </Button>
+              )}
+            </>
+          )}
         </div>
       </div>
 
