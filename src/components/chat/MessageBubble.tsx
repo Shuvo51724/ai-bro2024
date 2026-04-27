@@ -1,7 +1,7 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
-import { Check, CheckCheck, Reply, Trash2, Ban, Download } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
@@ -125,6 +125,16 @@ const MessageBubble = ({
   const [imgErrored, setImgErrored] = useState(false);
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [videoErrored, setVideoErrored] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
+
+  const retryMedia = () => {
+    setImgErrored(false);
+    setVideoErrored(false);
+    setImgLoaded(false);
+    setRetryKey((k) => k + 1);
+  };
+
+  const cacheBust = (url: string) => (retryKey ? `${url}${url.includes('?') ? '&' : '?'}t=${retryKey}` : url);
 
   const renderStatus = () => {
     if (msg.sender_id !== userId) return null;
@@ -256,21 +266,31 @@ const MessageBubble = ({
                   <div className="aspect-[4/3] w-full animate-pulse bg-muted/60" aria-hidden="true" />
                 )}
                 {imgErrored ? (
-                  <div className="flex aspect-[4/3] w-full items-center justify-center bg-muted text-xs text-muted-foreground">
-                    Media unavailable ·{' '}
-                    <a
-                      href={sanitizeUrl(msg.file_url) || '#'}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ml-1 underline"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      Open original
-                    </a>
+                  <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2 bg-muted px-3 text-center text-xs text-muted-foreground">
+                    <span>Media unavailable</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => { e.stopPropagation(); retryMedia(); }}
+                        className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2.5 py-1 text-foreground hover:bg-background"
+                      >
+                        <RotateCw className="h-3 w-3" /> Retry
+                      </button>
+                      <a
+                        href={sanitizeUrl(msg.file_url) || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        Open original
+                      </a>
+                    </div>
                   </div>
                 ) : (
                   <img
-                    src={msg.file_url}
+                    key={retryKey}
+                    src={cacheBust(msg.file_url)}
                     alt={msg.file_name || 'Image'}
                     loading="lazy"
                     decoding="async"
@@ -278,7 +298,7 @@ const MessageBubble = ({
                     onError={() => setImgErrored(true)}
                     className={cn(
                       'block w-full h-auto max-h-[60vh] object-cover transition-opacity duration-300',
-                      imgLoaded ? 'opacity-100' : 'opacity-0 absolute inset-0',
+                      imgLoaded ? 'opacity-100' : 'absolute inset-0 opacity-0',
                       isImageOnly ? 'rounded-xl' : 'rounded-lg',
                     )}
                   />
@@ -320,20 +340,30 @@ const MessageBubble = ({
           {msg.message_type === 'video' && msg.file_url && (
             <div className={cn('relative w-full max-w-[320px] sm:max-w-[420px] md:max-w-[460px]', isVideoOnly ? '' : 'mb-1')}>
               {videoErrored ? (
-                <div className="flex aspect-video w-full items-center justify-center rounded-xl bg-muted text-xs text-muted-foreground">
-                  Media unavailable ·{' '}
-                  <a
-                    href={sanitizeUrl(msg.file_url) || '#'}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="ml-1 underline"
-                  >
-                    Open original
-                  </a>
+                <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 rounded-xl bg-muted px-3 text-center text-xs text-muted-foreground">
+                  <span>Video unavailable</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={retryMedia}
+                      className="inline-flex items-center gap-1 rounded-full bg-background/80 px-2.5 py-1 text-foreground hover:bg-background"
+                    >
+                      <RotateCw className="h-3 w-3" /> Retry
+                    </button>
+                    <a
+                      href={sanitizeUrl(msg.file_url) || '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline"
+                    >
+                      Open original
+                    </a>
+                  </div>
                 </div>
               ) : (
                 <video
-                  src={msg.file_url}
+                  key={retryKey}
+                  src={cacheBust(msg.file_url)}
                   controls
                   preload="metadata"
                   playsInline

@@ -1,79 +1,49 @@
-# WhatsApp-style media cards, video messages, and richer story playback
+## Root Cause
 
-## Goal
+Your image messages store URLs like:
 
-Make image, video, and story media in chat feel like WhatsApp / Messenger: large responsive cards, correct aspect ratios, fullscreen lightbox with zoom + download, and proper video controls with visible duration.
+```
+https://egkfflriekeksfvpfcmv.supabase.co/storage/v1/object/public/message-attachments/<user>/<file>.webp
+```
 
----
+I tested this URL directly and the storage API responds:
 
-## 1. `src/components/chat/MessageBubble.tsx` — bigger image cards + video message support
+```
+HTTP/2 400 → {"statusCode":"404","error":"Bucket not found","message":"Bucket not found"}
+```
 
-**Image cards (uploaded `message_type === 'image'`):**
-- Replace the small fixed caps (`max-w-[260px] sm:max-w-[340px] md:max-w-[380px]` + `max-h-[420px] object-contain`) with WhatsApp-style sizing:
-  - `w-full max-w-[320px] sm:max-w-[420px] md:max-w-[460px]`
-  - `max-h-[60vh]` and `object-cover` so the card fills its width while preserving aspect ratio.
-- Render a skeleton (Tailwind `animate-pulse bg-muted/60`) underneath the `<img>` until `onLoad` fires.
-- Keep the timestamp/status overlay pill and the floating Download button.
+That triggers the `<img onError>` fallback in `MessageBubble.tsx`, which is exactly the **"Media unavailable · Open original"** state shown in your screenshot.
 
-**New: video message attachments (`message_type === 'video'`):**
-- Render `<video controls preload="metadata" playsInline>` inside the same card frame as images.
-- Same width caps; `max-h-[60vh]`; `bg-black rounded-xl`.
-- Show a bottom-right "duration pill" once `onLoadedMetadata` fires (formatted as `m:ss`).
-- Floating Download button reusing the `<a download>` pattern.
-- Add an `isVideoOnly` branch mirroring `isImageOnly` so video-only messages get the borderless media-card treatment.
+The original migration (`20260322131425_*.sql`) created the bucket as **private** (`public: false`) and the upload code uses `getPublicUrl()` — which only resolves through the gateway when the bucket is actually public. Right now the bucket either doesn't exist on this project or is still private, so every uploaded chat image 404s.
 
-**Skeleton/error state for both image + video:**
-- Track `errored` state; on error show a `bg-muted` fallback card with "Media unavailable" + "Open original" link.
+## Fix Plan
 
----
+### 1. Database migration — ensure `message-attachments` exists and is public
 
-## 2. `src/components/chat/ImageLightbox.tsx` — zoom + smoother UX
+Create a new migration that:
+- `INSERT … ON CONFLICT (id) DO UPDATE SET public = true` for the `message-attachments` bucket (idempotent — works whether it's missing or just private).
+- Sets a sensible `file_size_limit` (e.g. 25 MB) and `allowed_mime_types` (`image/*`, `video/*`, common docs).
+- Recreates the existing storage policies so:
+  - Anyone can `SELECT` from the bucket (public read — required for `<img src>` to work cross-origin).
+  - Authenticated users can `INSERT/UPDATE/DELETE` only inside their own `auth.uid()` folder (matches the current upload path convention `<user_id>/<filename>`).
 
-- Add **click-to-zoom** with two zoom levels (1x ↔ 2.5x) via state toggle on image click.
-- Add an explicit **Close (X) button** in the top-right action bar next to Download / Open in new tab (Radix's default close isn't visible).
-- Reset zoom on close.
-- Add a `motion.img` fade-in via framer-motion (already a project dep) for a smoother transition.
+### 2. Frontend hardening — `src/components/chat/MessageBubble.tsx`
 
----
+Small UX improvements so a future bucket misconfig is less ugly:
+- Drop the `absolute inset-0` overlay trick on the `<img>` — switch to a clean wrapper that reserves space with the skeleton and swaps to the image once `onLoad` fires (no zero-height race).
+- When `imgErrored` is true, render a friendlier card with a retry button (re-mounts the `<img>` with a cache-busting `?t=` query) in addition to the existing "Open original" link.
+- Same retry treatment for the `video` branch.
 
-## 3. `src/components/chat/MediaRenderer.tsx` — better inline image preview
+### 3. Verify
 
-- Replace the forced `aspectRatio={4 / 3}` + `object-cover` on inline image URLs with `object-contain` + `max-h-[420px]` so portrait images aren't cropped (matches the new bubble behavior).
-- For inline `<video>` previews, add the same duration overlay pill computed on `onLoadedMetadata`.
-
----
-
-## 4. `src/components/stories/StoryViewer.tsx` — proper video story playback
-
-Current bug: video stories auto-advance after exactly 5s and `controls` fights the auto-progress.
-
-- For `story.media_type === 'video'`:
-  - Skip the fixed 5s `setTimeout`. Advance on the video's `onEnded`.
-  - Drive the top progress bar from the video's `timeupdate` event (`currentTime / duration` → inline width) instead of the CSS animation.
-  - Keep `autoPlay playsInline`, remove default `controls`, add a minimal control row (play/pause toggle + duration pill in the bottom-right corner).
-  - Pause auto-advance while the video is paused.
-- Image stories keep the current 5s timer logic.
-
----
-
-## 5. Helpers
-
-- Small `formatDuration(seconds)` helper inside `MessageBubble.tsx` (reused via import in StoryViewer).
-- No new global CSS, no new files, no new dependencies.
-
----
+After the migration runs, I'll re-`curl` the failing storage URL to confirm it now returns `200 OK` with the WebP bytes, and the existing image messages in your conversation will start rendering immediately (no DB backfill needed — the URLs are already correct, only the bucket visibility was wrong).
 
 ## Files
 
-**Edit:**
-- `src/components/chat/MessageBubble.tsx`
-- `src/components/chat/MediaRenderer.tsx`
-- `src/components/chat/ImageLightbox.tsx`
-- `src/components/stories/StoryViewer.tsx`
+**Create**
+- `supabase/migrations/<timestamp>_message_attachments_public.sql`
 
----
+**Edit**
+- `src/components/chat/MessageBubble.tsx` (retry UI + cleaner load swap)
 
-## Out of scope
-
-- True pinch-to-zoom with multi-touch gesture math (using a simple click-toggle 1x/2.5x — dependency-free).
-- Server-side video thumbnail generation.
+No changes needed to `upload-utils.ts`, `ChatView.tsx`, or `ImageLightbox.tsx` — they're already correct; they were just pointing at a private/missing bucket.
