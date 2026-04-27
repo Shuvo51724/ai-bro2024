@@ -410,7 +410,7 @@ export type Database = {
       app_role: "user" | "admin"
       conversation_type: "direct" | "group"
       message_status: "sent" | "delivered" | "seen"
-      message_type: "text" | "image" | "file"
+      message_type: "text" | "image" | "file" | "audio"
       relationship_type:
         | "friend"
         | "best_friend"
@@ -550,7 +550,7 @@ export const Constants = {
       app_role: ["user", "admin"],
       conversation_type: ["direct", "group"],
       message_status: ["sent", "delivered", "seen"],
-      message_type: ["text", "image", "file"],
+      message_type: ["text", "image", "file", "audio"],
       relationship_type: [
         "friend",
         "best_friend",

@@ -1,14 +1,14 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
-import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
@@ -126,6 +126,52 @@ const MessageBubble = ({
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [videoErrored, setVideoErrored] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+
+  // Audio player state
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioTime, setAudioTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState<number>(() => {
+    // Try to extract duration from filename "voice-<n>s.webm"
+    const m = msg.file_name?.match(/voice-(\d+)s/);
+    return m ? parseInt(m[1], 10) : 0;
+  });
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    const onTime = () => setAudioTime(a.currentTime || 0);
+    const onMeta = () => {
+      if (isFinite(a.duration) && a.duration > 0) setAudioDuration(a.duration);
+    };
+    const onEnd = () => { setAudioPlaying(false); setAudioTime(0); };
+    a.addEventListener('timeupdate', onTime);
+    a.addEventListener('loadedmetadata', onMeta);
+    a.addEventListener('durationchange', onMeta);
+    a.addEventListener('ended', onEnd);
+    return () => {
+      a.removeEventListener('timeupdate', onTime);
+      a.removeEventListener('loadedmetadata', onMeta);
+      a.removeEventListener('durationchange', onMeta);
+      a.removeEventListener('ended', onEnd);
+    };
+  }, [msg.file_url]);
+
+  const toggleAudio = () => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (audioPlaying) { a.pause(); setAudioPlaying(false); }
+    else { a.play().then(() => setAudioPlaying(true)).catch(() => {}); }
+  };
+
+  const seekAudio = (e: React.MouseEvent<HTMLDivElement>) => {
+    const a = audioRef.current;
+    if (!a || !audioDuration) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    a.currentTime = pct * audioDuration;
+    setAudioTime(a.currentTime);
+  };
 
   const retryMedia = () => {
     setImgErrored(false);
@@ -405,6 +451,55 @@ const MessageBubble = ({
             >
               📎 {msg.file_name || 'File'}
             </a>
+          )}
+
+          {/* Voice message — custom audio player */}
+          {msg.message_type === 'audio' && msg.file_url && (
+            <div className="flex items-center gap-2.5 min-w-[180px] sm:min-w-[220px] max-w-[280px]">
+              <audio ref={audioRef} src={sanitizeUrl(msg.file_url) || undefined} preload="metadata" />
+              <button
+                type="button"
+                onClick={toggleAudio}
+                className={cn(
+                  'flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-colors',
+                  isMine ? 'bg-white/20 hover:bg-white/30' : 'bg-primary text-primary-foreground hover:bg-primary/90'
+                )}
+                aria-label={audioPlaying ? 'Pause' : 'Play'}
+              >
+                {audioPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+              </button>
+              <div className="flex-1 min-w-0 flex flex-col gap-1">
+                <div
+                  className={cn(
+                    'h-1.5 rounded-full cursor-pointer relative overflow-hidden',
+                    isMine ? 'bg-white/25' : 'bg-foreground/15'
+                  )}
+                  onClick={seekAudio}
+                >
+                  <div
+                    className={cn('h-full rounded-full transition-[width]', isMine ? 'bg-white' : 'bg-primary')}
+                    style={{ width: audioDuration ? `${(audioTime / audioDuration) * 100}%` : '0%' }}
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-1 text-[10px] opacity-80 tabular-nums">
+                  <span className="flex items-center gap-1">
+                    <Mic className="h-2.5 w-2.5" />
+                    {formatDuration(audioPlaying || audioTime > 0 ? audioTime : audioDuration)}
+                  </span>
+                  <a
+                    href={sanitizeUrl(msg.file_url) || '#'}
+                    download={msg.file_name || 'voice.webm'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="opacity-70 hover:opacity-100"
+                    aria-label="Download voice message"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Download className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            </div>
           )}
 
           {/* Text content with mentions + clickable URLs */}
