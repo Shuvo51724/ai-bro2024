@@ -1,49 +1,92 @@
-## Root Cause
+## Goal
 
-Your image messages store URLs like:
+Add two new chat capabilities:
 
-```
-https://egkfflriekeksfvpfcmv.supabase.co/storage/v1/object/public/message-attachments/<user>/<file>.webp
-```
+1. **Voice messages** — record audio in the chat input and send it as an attachment (WhatsApp-style).
+2. **1‑to‑1 audio calls** — real‑time WebRTC voice calls between participants of a direct chat, with ringing UI, accept/decline, mute and hang up.
 
-I tested this URL directly and the storage API responds:
+---
 
-```
-HTTP/2 400 → {"statusCode":"404","error":"Bucket not found","message":"Bucket not found"}
-```
+## 1. Voice messages (record & send)
 
-That triggers the `<img onError>` fallback in `MessageBubble.tsx`, which is exactly the **"Media unavailable · Open original"** state shown in your screenshot.
+### Database
+- New migration: extend the `message_type` enum with `'audio'`:
+  `ALTER TYPE public.message_type ADD VALUE IF NOT EXISTS 'audio';`
+- Extend `storage.buckets.allowed_mime_types` for `message-attachments` to include `audio/webm`, `audio/mpeg`, `audio/mp4`, `audio/ogg`.
 
-The original migration (`20260322131425_*.sql`) created the bucket as **private** (`public: false`) and the upload code uses `getPublicUrl()` — which only resolves through the gateway when the bucket is actually public. Right now the bucket either doesn't exist on this project or is still private, so every uploaded chat image 404s.
+### Recording UI
+- New component `src/components/chat/VoiceRecorder.tsx`:
+  - `navigator.mediaDevices.getUserMedia({ audio: true })` + `MediaRecorder` (`audio/webm;codecs=opus`).
+  - While recording: red pulsing dot, live `m:ss` timer, **Cancel (X)** and **Stop & Send (✓)** buttons.
+  - 5‑minute hard cap (auto‑sends).
+- Edit `src/components/chat/ChatView.tsx`:
+  - When the text input is empty, show a **Mic** button next to the attachment button; otherwise show the Send icon (WhatsApp pattern).
+  - Add `handleSendVoice(blob, durationMs)`:
+    - Uploads via existing `uploadWithProgress` to `message-attachments/<user_id>/voice-<ts>.webm`.
+    - Inserts a `messages` row with `message_type: 'audio'`, `file_url`, and `file_name: "voice-<duration>s.webm"` so duration can be read back without decoding.
 
-## Fix Plan
+### Playback UI — `src/components/chat/MessageBubble.tsx`
+- New branch for `message_type === 'audio'`: custom audio player (no raw `<audio controls>`):
+  - Round Play/Pause button, thin click‑to‑seek progress bar, `m:ss / m:ss` time label.
+  - Internal `HTMLAudioElement` ref + `timeupdate`/`loadedmetadata`.
+  - Falls back to duration parsed from `file_name` when metadata reports `Infinity` (a known webm‑opus quirk).
+  - Reuses the existing skeleton and error/retry treatment.
+- Keeps the existing reply/seen/timestamp pill styling.
 
-### 1. Database migration — ensure `message-attachments` exists and is public
+---
 
-Create a new migration that:
-- `INSERT … ON CONFLICT (id) DO UPDATE SET public = true` for the `message-attachments` bucket (idempotent — works whether it's missing or just private).
-- Sets a sensible `file_size_limit` (e.g. 25 MB) and `allowed_mime_types` (`image/*`, `video/*`, common docs).
-- Recreates the existing storage policies so:
-  - Anyone can `SELECT` from the bucket (public read — required for `<img src>` to work cross-origin).
-  - Authenticated users can `INSERT/UPDATE/DELETE` only inside their own `auth.uid()` folder (matches the current upload path convention `<user_id>/<filename>`).
+## 2. 1‑to‑1 audio calls (WebRTC)
 
-### 2. Frontend hardening — `src/components/chat/MessageBubble.tsx`
+Signaling uses a **Supabase Realtime broadcast channel** scoped per conversation (`call:<conversationId>`). No new tables — signaling is ephemeral.
 
-Small UX improvements so a future bucket misconfig is less ugly:
-- Drop the `absolute inset-0` overlay trick on the `<img>` — switch to a clean wrapper that reserves space with the skeleton and swaps to the image once `onLoad` fires (no zero-height race).
-- When `imgErrored` is true, render a friendlier card with a retry button (re-mounts the `<img>` with a cache-busting `?t=` query) in addition to the existing "Open original" link.
-- Same retry treatment for the `video` branch.
+### New files
+- `src/hooks/useAudioCall.ts` — WebRTC + signaling state machine:
+  - States: `idle | calling | ringing | in_call | ended`.
+  - Single `RTCPeerConnection` with public STUN (`stun:stun.l.google.com:19302`, `stun:stun1.l.google.com:19302`).
+  - Broadcast event types: `call-offer`, `call-answer`, `ice-candidate`, `call-decline`, `call-hangup`.
+  - Tracks call duration once connected; exposes `startCall`, `acceptCall`, `declineCall`, `hangup`, `toggleMute`, `isMuted`, `state`, `peerProfile`, `durationSec`.
+  - Plays remote audio via a hidden `<audio autoPlay>` element managed by the hook.
+- `src/components/chat/CallButton.tsx` — phone icon in `ChatHeader.tsx` (shown only for direct chats with an `otherUser`).
+- `src/components/chat/CallOverlay.tsx` — full‑screen modal mounted from `Index.tsx` so it persists across conversation switches:
+  - Outgoing (`calling`): avatar + name + "Calling…" + ring tone + Hang up.
+  - Incoming (`ringing`): avatar + "Incoming call" + Accept (green) / Decline (red) + looping ringtone.
+  - In call (`in_call`): avatar, live `m:ss` duration, Mute toggle, Hang up.
+  - ESC = decline / hang up.
 
-### 3. Verify
+### Wiring
+- Mount `useAudioCall` once at the top level (`Index.tsx`) so incoming calls work even when the user isn't viewing that conversation.
+- The hook subscribes to call channels for all of the user's conversations (loaded from `conversation_participants`) so any peer can ring them.
+- `ringing` state also pushes a desktop notification reusing the existing notification permission.
 
-After the migration runs, I'll re-`curl` the failing storage URL to confirm it now returns `200 OK` with the WebP bytes, and the existing image messages in your conversation will start rendering immediately (no DB backfill needed — the URLs are already correct, only the bucket visibility was wrong).
+### Permissions / browser
+- Mic permission is requested lazily on first record / first call; on denial, show a toast explaining how to re‑enable.
+- Calls require HTTPS — Lovable preview/published URLs already qualify.
 
-## Files
+---
+
+## 3. Files
 
 **Create**
-- `supabase/migrations/<timestamp>_message_attachments_public.sql`
+- `supabase/migrations/<timestamp>_audio_messages_and_call_mimes.sql`
+- `src/components/chat/VoiceRecorder.tsx`
+- `src/components/chat/CallButton.tsx`
+- `src/components/chat/CallOverlay.tsx`
+- `src/hooks/useAudioCall.ts`
+- `public/sounds/ringtone.ogg` (short looping ring, generated like the existing `notify.ogg`)
 
 **Edit**
-- `src/components/chat/MessageBubble.tsx` (retry UI + cleaner load swap)
+- `src/components/chat/ChatView.tsx` — mic button, `handleSendVoice`, swap Send↔Mic based on input emptiness.
+- `src/components/chat/MessageBubble.tsx` — audio message renderer.
+- `src/components/chat/ChatHeader.tsx` — phone call button for direct chats.
+- `src/pages/Index.tsx` — mount global `useAudioCall` + `<CallOverlay />`.
+- `src/integrations/supabase/types.ts` regenerates automatically.
 
-No changes needed to `upload-utils.ts`, `ChatView.tsx`, or `ImageLightbox.tsx` — they're already correct; they were just pointing at a private/missing bucket.
+---
+
+## 4. Verification
+
+- `tsc --noEmit` passes.
+- Manual: record → send → bubble shows playable audio; second tab plays it back.
+- Manual: User A clicks call → User B sees ringing overlay → accept → two‑way audio → either side can hang up.
+
+Existing message rendering, RLS, and notification preferences are untouched — voice messages reuse the standard insert path so push notifications and mute settings keep working.
