@@ -1,14 +1,14 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
-import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
@@ -126,6 +126,52 @@ const MessageBubble = ({
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [videoErrored, setVideoErrored] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+
+  // Audio player state
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const [audioTime, setAudioTime] = useState(0);
+  const [audioDuration, setAudioDuration] = useState<number>(() => {
+    // Try to extract duration from filename "voice-<n>s.webm"
+    const m = msg.file_name?.match(/voice-(\d+)s/);
+    return m ? parseInt(m[1], 10) : 0;
+  });
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    const onTime = () => setAudioTime(a.currentTime || 0);
+    const onMeta = () => {
+      if (isFinite(a.duration) && a.duration > 0) setAudioDuration(a.duration);
+    };
+    const onEnd = () => { setAudioPlaying(false); setAudioTime(0); };
+    a.addEventListener('timeupdate', onTime);
+    a.addEventListener('loadedmetadata', onMeta);
+    a.addEventListener('durationchange', onMeta);
+    a.addEventListener('ended', onEnd);
+    return () => {
+      a.removeEventListener('timeupdate', onTime);
+      a.removeEventListener('loadedmetadata', onMeta);
+      a.removeEventListener('durationchange', onMeta);
+      a.removeEventListener('ended', onEnd);
+    };
+  }, [msg.file_url]);
+
+  const toggleAudio = () => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (audioPlaying) { a.pause(); setAudioPlaying(false); }
+    else { a.play().then(() => setAudioPlaying(true)).catch(() => {}); }
+  };
+
+  const seekAudio = (e: React.MouseEvent<HTMLDivElement>) => {
+    const a = audioRef.current;
+    if (!a || !audioDuration) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    a.currentTime = pct * audioDuration;
+    setAudioTime(a.currentTime);
+  };
 
   const retryMedia = () => {
     setImgErrored(false);
