@@ -8,6 +8,8 @@ import { MessageCircle, Shield } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { useGlobalMessageNotifications } from '@/hooks/useGlobalMessageNotifications';
+import { AudioCallProvider } from '@/contexts/AudioCallContext';
+import CallOverlay from '@/components/chat/CallOverlay';
 
 const Index = () => {
   const { user, isLoading, isAdmin } = useAuth();
@@ -33,6 +35,7 @@ const Index = () => {
   if (!user) return <Navigate to="/login" />;
 
   return (
+    <AudioCallProvider>
     <div className="flex h-[100dvh] bg-background overflow-hidden">
       {/* Left sidebar */}
       <div className={cn(
@@ -77,6 +80,8 @@ const Index = () => {
         )}
       </div>
     </div>
+    <CallOverlay />
+    </AudioCallProvider>
   );
 };
 
