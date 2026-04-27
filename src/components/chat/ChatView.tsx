@@ -4,7 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Send, Paperclip, X, Reply } from 'lucide-react';
+import { Send, Paperclip, X, Reply, Mic } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies } from '@/lib/relationship-themes';
 import { AnimatePresence } from 'framer-motion';
@@ -15,6 +15,7 @@ import ChatHeader from './ChatHeader';
 import MessageBubble, { type ChatMessage } from './MessageBubble';
 import MentionAutocomplete from './MentionAutocomplete';
 import ViewProfileDialog from './ViewProfileDialog';
+import VoiceRecorder from './VoiceRecorder';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
 
@@ -65,6 +66,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const lastTypingSentRef = useRef(0);
   const typingChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number } | null>(null);
+  const [recording, setRecording] = useState(false);
 
   useEffect(() => { participantsRef.current = participants; }, [participants]);
 
@@ -242,14 +244,19 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     };
   }, [conversationId, user, scrollToBottom]);
 
-  const sendMessage = async (content: string, type: 'text' | 'image' | 'file' = 'text', fileUrl?: string, fileName?: string) => {
+  const sendMessage = async (
+    content: string,
+    type: 'text' | 'image' | 'file' | 'audio' = 'text',
+    fileUrl?: string,
+    fileName?: string,
+  ) => {
     if (!user || (!content.trim() && type === 'text')) return;
 
     await supabase.from('messages').insert({
       conversation_id: conversationId,
       sender_id: user.id,
       content: type === 'text' ? content.trim() : content,
-      message_type: type,
+      message_type: type as any,
       file_url: fileUrl,
       file_name: fileName,
       reply_to: replyTo?.id || null,
@@ -258,6 +265,28 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     await supabase.from('conversations').update({ updated_at: new Date().toISOString() }).eq('id', conversationId);
     setNewMessage('');
     setReplyTo(null);
+  };
+
+  const handleSendVoice = async (blob: Blob, durationMs: number) => {
+    setRecording(false);
+    if (!user) return;
+    const seconds = Math.max(1, Math.round(durationMs / 1000));
+    const fileName = `voice-${seconds}s.webm`;
+    const path = `${user.id}/voice-${Date.now()}.webm`;
+    setUploadProgress({ name: 'Voice message', percent: 0 });
+    try {
+      const { publicUrl } = await uploadWithProgress(
+        'message-attachments',
+        path,
+        blob,
+        (p) => setUploadProgress({ name: 'Voice message', percent: p.percent }),
+      );
+      await sendMessage(fileName, 'audio', publicUrl, fileName);
+    } catch (err: any) {
+      toast({ title: 'Voice send failed', description: err?.message || 'Unknown error', variant: 'destructive' });
+    } finally {
+      setUploadProgress(null);
+    }
   };
 
   const handleTyping = () => {
