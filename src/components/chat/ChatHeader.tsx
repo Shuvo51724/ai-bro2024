@@ -8,6 +8,7 @@ import { relationshipThemeClass, relationshipLabels } from '@/lib/relationship-t
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useNotificationPreferences } from '@/hooks/useNotificationPreferences';
 import { useToast } from '@/hooks/use-toast';
+import CallButton from './CallButton';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -105,6 +106,8 @@ const ChatHeader = ({
           <Button variant="ghost" size="icon" className="h-8 w-8 hidden sm:inline-flex shrink-0" onClick={() => onViewProfile(otherUser)}>
             <User className="h-4 w-4" />
           </Button>
+
+          <CallButton conversationId={conversationId} otherUser={otherUser} />
 
           <Popover open={showRelSettings} onOpenChange={onShowRelSettings}>
             <PopoverTrigger asChild>
