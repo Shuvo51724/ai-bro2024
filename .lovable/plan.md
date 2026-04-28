@@ -1,101 +1,58 @@
-# Storage Quota Plan (Free Plan Friendly)
+# Plan: Admin Can Permanently Remove Users
 
-Current usage measured from your project:
-- `stories`: 74 MB / 31 files (avg 2.4 MB) — the main problem
-- `message-attachments`: 3.1 MB / 19 files
-- `avatars`: 632 KB / 2 files
+Add a destructive "Delete User" action next to the existing Ban button on the admin user detail dialog. Deleting a user wipes the auth account + all their data across the app.
 
-Total storage used: ~78 MB of the 1 GB free quota. Plenty of room — but stories will fill it fast if videos are uncapped.
+## What the user gets
 
----
+In **Admin → Users → [click user]**, the detail dialog will show two buttons:
+- **Ban / Unban** (existing)
+- **Delete User** (new, destructive red, with confirmation)
 
-## 1. Upload-side caps (prevent the problem)
+Confirmation dialog requires typing the username to confirm — prevents accidental deletes. Self-delete is blocked (admin can't delete their own account from the panel).
 
-**`CreateStoryDialog.tsx`** — before uploading:
-- Images: keep existing WebP compression, also reject if the original file is bigger than 25 MB before compression.
-- Videos: reject if file > **25 MB** OR duration > **40 seconds**. Probe duration with a hidden `<video>` element + `loadedmetadata`. Show a clear toast: "Videos must be under 25 MB and 40 seconds."
+## What gets deleted
 
-**Chat image uploads** (verify `ChatView.tsx` / wherever images attach to messages): ensure they all route through `compressImage(file, 800, 800, 0.8)` like stories do. If any path skips compression, fix it.
+When an admin removes a user, the following is purged:
+- `auth.users` row (the actual account — they can no longer log in)
+- `profiles` row
+- `user_roles` rows
+- `messages` they sent (rows + any attached files in `message-attachments` storage)
+- `stories` they posted (rows + files in `stories` storage)
+- `story_views` they recorded
+- `message_reactions`, `message_seen_by`, `message_deletions` they created
+- `contacts` rows where they appear (either side)
+- `conversation_participants` rows (removes them from group chats; direct chats become empty shells)
+- `notification_preferences` row
+- avatar file in `avatars` storage
 
-**Voice notes** (`VoiceRecorder.tsx`): already capped at 5 min + opus. No change.
+## How it works (technical)
 
----
+**New edge function: `supabase/functions/admin-delete-user/index.ts`**
+- `verify_jwt = false`, validates JWT in code via `SUPABASE_JWKS`
+- Checks caller has `admin` role via `has_role` RPC
+- Refuses if `target_user_id === caller_user_id`
+- Body: `{ target_user_id: string, confirm_username: string }` (Zod-validated)
+- Loads target profile, verifies `confirm_username` matches
+- Uses `SUPABASE_SERVICE_ROLE_KEY` client to:
+  1. List + remove storage files: target user's avatar, all their stories media, all message attachments where `messages.sender_id = target`
+  2. Delete DB rows in dependency order: `message_seen_by`, `message_reactions`, `message_deletions`, `story_views`, `stories`, `messages` (their own), `contacts` (both sides), `conversation_participants`, `notification_preferences`, `user_roles`, `profiles`
+  3. Call `supabase.auth.admin.deleteUser(target_user_id)` last
+- Returns `{ deleted: true, counts: {...} }`
 
-## 2. Auto-cleanup (the biggest win)
+**Frontend changes — `src/pages/Admin.tsx`**
+- Add `Trash2` icon import + `showDeleteConfirm` state + `deleteConfirmText` state
+- Add red **Delete User** button in the user detail dialog (hidden if `selectedUser.user_id === user.id`)
+- New confirmation `Dialog` requiring the admin to type the exact username, then calls `supabase.functions.invoke('admin-delete-user', { body: { target_user_id, confirm_username } })`
+- On success: toast "User deleted", close both dialogs, `fetchData()`
 
-Right now `stories` rows expire after 24h but the **files in the bucket are never deleted**. Same goes for files orphaned when a message is unsent.
-
-**New edge function `cleanup-storage`** (runs every 6 hours via `pg_cron` + `pg_net`):
-- Delete expired story rows (`expires_at < now()`) and remove their storage objects.
-- Walk `stories` bucket, delete any object whose `media_url` is no longer referenced by a row (orphans).
-- Walk `message-attachments` bucket, delete any object not referenced by a `messages.file_url`.
-- Skip `avatars` (small, referenced by profiles).
-
-Schedule via SQL:
-```sql
-select cron.schedule('cleanup-storage-6h', '0 */6 * * *', $$
-  select net.http_post(
-    url := 'https://<project>.supabase.co/functions/v1/cleanup-storage',
-    headers := '{"Content-Type":"application/json","Authorization":"Bearer <anon>"}'::jsonb,
-    body := '{}'::jsonb
-  );
-$$);
-```
-
----
-
-## 3. Admin Storage Manager (new section in `/admin`)
-
-A new "Storage" tab on `src/pages/Admin.tsx` with:
-
-**Live usage panel** — calls a new edge function `storage-stats` (admin-only, validates `has_role`) that returns:
-- per-bucket: file count, total bytes, % of 1 GB quota
-- total used vs 1 GB free-plan limit, with a progress bar that turns amber > 70%, red > 90%
-- breakdown by content type: text messages count, image messages count, voice notes count, video messages count, stories count
-
-**Bulk delete buttons** (each behind a confirmation dialog typing `DELETE` to confirm):
-- Delete all **text messages**
-- Delete all **chat images** (image-type messages + their files)
-- Delete all **chat videos** (video-type messages + their files)
-- Delete all **voice notes** (audio-type messages + their files)
-- Delete all **stories** (rows + bucket files)
-- Delete all **message attachments bucket** (nuke + reset)
-- Delete all **orphaned files** (safe option — only removes unreferenced storage objects)
-
-Each action calls a new admin-only edge function `admin-bulk-delete` that:
-1. Validates caller is admin via `has_role` RPC
-2. Accepts `{ category: 'text'|'image'|'video'|'voice'|'story'|'attachments_all'|'orphans' }`
-3. Deletes DB rows first (so realtime fires `DELETE` to clients), then storage objects
-4. Returns counts deleted
-
----
-
-## Technical notes
-
-- Edge functions use `verify_jwt = false` + in-code JWT validation, then `has_role(user, 'admin')` check before any destructive action.
-- Bulk delete pages through storage in batches of 100 (Supabase Storage list limit) to avoid timeouts.
-- Add a `confirmation_text` parameter (`"DELETE"`) on bulk-delete to prevent accidents.
-- `storage-stats` is read-only; `admin-bulk-delete` is destructive — keep them as two separate functions for clearer security boundaries.
-
----
-
-## Files to create / edit
+## Files
 
 **Create**
-- `supabase/functions/cleanup-storage/index.ts`
-- `supabase/functions/storage-stats/index.ts`
-- `supabase/functions/admin-bulk-delete/index.ts`
-- `src/components/admin/StorageManager.tsx`
+- `supabase/functions/admin-delete-user/index.ts`
 
 **Edit**
-- `src/components/stories/CreateStoryDialog.tsx` — add 25 MB + 40 s video guards
-- `src/pages/Admin.tsx` — add "Storage" tab mounting `StorageManager`
-- `supabase/config.toml` — register the 3 new functions if needed
+- `src/pages/Admin.tsx` — add Delete button + confirmation dialog + handler
 
-**SQL (insert tool, not migration — contains project URL + anon key)**
-- Enable `pg_cron` and `pg_net`
-- Schedule `cleanup-storage-6h` cron job
-
-No schema changes needed — all existing tables are fine.
+No DB schema changes. No new secrets needed (uses existing `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_URL`, `SUPABASE_JWKS`).
 
 Approve and I'll build it.
