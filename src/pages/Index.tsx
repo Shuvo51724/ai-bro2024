@@ -1,15 +1,15 @@
-import { useState, useCallback } from 'react';
-import { useAuth } from '@/contexts/AuthContext';
-import { Navigate, Link } from 'react-router-dom';
-import ConversationList from '@/components/chat/ConversationList';
-import ChatView from '@/components/chat/ChatView';
-import StoriesBar from '@/components/stories/StoriesBar';
-import { MessageCircle, Shield } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { Button } from '@/components/ui/button';
-import { useGlobalMessageNotifications } from '@/hooks/useGlobalMessageNotifications';
-import { AudioCallProvider } from '@/contexts/AudioCallContext';
-import CallOverlay from '@/components/chat/CallOverlay';
+import { useState, useCallback } from "react";
+import { useAuth } from "@/contexts/AuthContext";
+import { Navigate, Link } from "react-router-dom";
+import ConversationList from "@/components/chat/ConversationList";
+import ChatView from "@/components/chat/ChatView";
+import StoriesBar from "@/components/stories/StoriesBar";
+import { MessageCircle, Shield } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { useGlobalMessageNotifications } from "@/hooks/useGlobalMessageNotifications";
+import { AudioCallProvider } from "@/contexts/AudioCallContext";
+import CallOverlay from "@/components/chat/CallOverlay";
 
 const Index = () => {
   const { user, isLoading, isAdmin } = useAuth();
@@ -36,51 +36,48 @@ const Index = () => {
 
   return (
     <AudioCallProvider>
-    <div className="flex h-[100dvh] bg-background overflow-hidden">
-      {/* Left sidebar */}
-      <div className={cn(
-        'flex flex-col h-full',
-        'w-full md:w-80 lg:w-96 md:border-r md:border-border md:shrink-0',
-        activeConversation && 'hidden md:flex'
-      )}>
-        {/* Admin link */}
-        {isAdmin && (
-          <Link to="/admin" className="block">
-            <Button variant="ghost" size="sm" className="w-full justify-start gap-2 rounded-none border-b border-border text-primary">
-              <Shield className="h-4 w-4" /> Admin Dashboard
-            </Button>
-          </Link>
-        )}
+      <div className="flex h-[100dvh] bg-background overflow-hidden">
+        {/* Left sidebar */}
+        <div
+          className={cn(
+            "flex flex-col h-full",
+            "w-full md:w-80 lg:w-96 md:border-r md:border-border md:shrink-0",
+            activeConversation && "hidden md:flex",
+          )}
+        >
+          {/* Admin link */}
+          {isAdmin && (
+            <Link to="/admin" className="block">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start gap-2 rounded-none border-b border-border text-primary"
+              >
+                <Shield className="h-4 w-4" /> Admin Dashboard
+              </Button>
+            </Link>
+          )}
 
-        <StoriesBar />
-        <ConversationList
-          activeConversation={activeConversation}
-          onSelectConversation={setActiveConversation}
-        />
-      </div>
+          <StoriesBar />
+          <ConversationList activeConversation={activeConversation} onSelectConversation={setActiveConversation} />
+        </div>
 
-      {/* Right chat area */}
-      <div className={cn(
-        'flex-1 h-full min-w-0',
-        !activeConversation && 'hidden md:flex'
-      )}>
-        {activeConversation ? (
-          <ChatView
-            conversationId={activeConversation}
-            onBack={() => setActiveConversation(null)}
-          />
-        ) : (
-          <div className="flex h-full flex-col items-center justify-center text-muted-foreground px-6 text-center">
-            <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10 mb-4">
-              <MessageCircle className="h-10 w-10 text-primary" />
+        {/* Right chat area */}
+        <div className={cn("flex-1 h-full min-w-0", !activeConversation && "hidden md:flex")}>
+          {activeConversation ? (
+            <ChatView conversationId={activeConversation} onBack={() => setActiveConversation(null)} />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center text-muted-foreground px-6 text-center">
+              <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10 mb-4">
+                <MessageCircle className="h-10 w-10 text-primary" />
+              </div>
+              <h2 className="text-xl font-display font-semibold text-foreground mb-1">ChatVibe</h2>
+              <p className="text-sm">Select a conversation or start a new one</p>
             </div>
-            <h2 className="text-xl font-display font-semibold text-foreground mb-1">ChatVibe</h2>
-            <p className="text-sm">Select a conversation or start a new one</p>
-          </div>
-        )}
+          )}
+        </div>
       </div>
-    </div>
-    <CallOverlay />
+      <CallOverlay />
     </AudioCallProvider>
   );
 };
