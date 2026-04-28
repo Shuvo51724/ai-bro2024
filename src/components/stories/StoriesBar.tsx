@@ -67,12 +67,16 @@ const StoriesBar = () => {
   return (
     <>
       <div className="flex items-center gap-3 overflow-x-auto p-3 border-b border-border scrollbar-thin">
-        {/* Add story button */}
-        <button
-          onClick={() => setShowCreate(true)}
-          className="flex flex-col items-center gap-1 shrink-0"
-        >
+        {/* Your story button — opens viewer if you have stories, otherwise creates */}
+        <div className="flex flex-col items-center gap-1 shrink-0">
           <div className="relative">
+            <button
+              onClick={() => {
+                if (myStory) setViewingStory(myStory);
+                else setShowCreate(true);
+              }}
+              aria-label={myStory ? 'View your story' : 'Add story'}
+            >
             <Avatar className="h-14 w-14">
               {myStory ? (
                 <>
@@ -87,12 +91,17 @@ const StoriesBar = () => {
                 </AvatarFallback>
               )}
             </Avatar>
-            <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground">
+            </button>
+            <button
+              onClick={(e) => { e.stopPropagation(); setShowCreate(true); }}
+              className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-[10px] text-primary-foreground hover:bg-primary/90"
+              aria-label="Add new story"
+            >
               +
-            </span>
+            </button>
           </div>
           <span className="text-[10px] text-muted-foreground">Your Story</span>
-        </button>
+        </div>
 
         {/* Other stories */}
         {groupedStories.filter(g => g.userId !== user?.id).map((group) => (
@@ -121,6 +130,7 @@ const StoriesBar = () => {
         <StoryViewer
           group={viewingStory}
           onClose={() => setViewingStory(null)}
+          onDeleted={() => { setViewingStory(null); fetchStories(); }}
         />
       )}
     </>
