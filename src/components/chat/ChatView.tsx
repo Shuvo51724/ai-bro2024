@@ -18,8 +18,15 @@ import ViewProfileDialog from './ViewProfileDialog';
 import VoiceRecorder from './VoiceRecorder';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
+import { useMessageReactions } from '@/hooks/useMessageReactions';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
+
+const VALID_RELATIONSHIPS: RelationshipType[] = [
+  'friend', 'best_friend', 'brother', 'sister', 'girlfriend', 'boyfriend', 'husband', 'wife',
+];
+const isValidRelationship = (v: string | null): v is RelationshipType =>
+  !!v && (VALID_RELATIONSHIPS as string[]).includes(v);
 
 interface ChatViewProps {
   conversationId: string;
@@ -49,7 +56,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const [cursorPos, setCursorPos] = useState(0);
   const [showMentions, setShowMentions] = useState(false);
   const [otherUser, setOtherUser] = useState<Tables<'profiles'> | null>(null);
-  const [relationship, setRelationship] = useState<RelationshipType>('friend');
+  const [relationship, setRelationship] = useState<RelationshipType | null>(null);
   const [isTyping, setIsTyping] = useState(false);
   const [showRelSettings, setShowRelSettings] = useState(false);
   const [isGroup, setIsGroup] = useState(false);
@@ -67,6 +74,14 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const typingChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number } | null>(null);
   const [recording, setRecording] = useState(false);
+
+  const { reactionsByMessage, toggle: toggleReaction, trackMessageIds } =
+    useMessageReactions(conversationId);
+
+  // Keep reactions hook aware of the current message ids for realtime filtering.
+  useEffect(() => {
+    trackMessageIds(messages.map((m) => m.id));
+  }, [messages, trackMessageIds]);
 
   useEffect(() => { participantsRef.current = participants; }, [participants]);
 
@@ -119,6 +134,13 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
       if (parts?.length) {
         const ids = parts.map(p => p.user_id);
+        // Immediate localStorage hint for relationship to avoid "flash to Friend".
+        if (!convIsGroup && ids.length === 1) {
+          try {
+            const hint = localStorage.getItem(`rel:${user.id}:${ids[0]}`);
+            if (isValidRelationship(hint)) setRelationship(hint);
+          } catch {}
+        }
         const [profilesRes, contactRes] = await Promise.all([
           supabase.from('profiles').select('*').in('user_id', ids),
           !convIsGroup && ids.length === 1
@@ -136,7 +158,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           setParticipants(profiles);
           if (!convIsGroup && profiles.length === 1) {
             setOtherUser(profiles[0]);
-            if (contactRes.data) setRelationship(contactRes.data.relationship);
+            if (contactRes.data?.relationship) {
+              const rel = contactRes.data.relationship as RelationshipType;
+              setRelationship(rel);
+              try { localStorage.setItem(`rel:${user.id}:${ids[0]}`, rel); } catch {}
+            }
           }
         }
       }
@@ -244,6 +270,30 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     };
   }, [conversationId, user, scrollToBottom]);
 
+  // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
+  useEffect(() => {
+    if (!user || !otherUser || isGroup) return;
+    const otherId = otherUser.user_id;
+    const channel = supabase
+      .channel(`contacts-${user.id}-${otherId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'contacts', filter: `user_id=eq.${user.id}` },
+        (payload) => {
+          const row: any = payload.new || payload.old;
+          if (!row || row.contact_id !== otherId) return;
+          if (payload.eventType === 'DELETE') return;
+          const rel = row.relationship as RelationshipType | undefined;
+          if (rel && isValidRelationship(rel)) {
+            setRelationship(rel);
+            try { localStorage.setItem(`rel:${user.id}:${otherId}`, rel); } catch {}
+          }
+        },
+      )
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [user, otherUser, isGroup]);
+
   const sendMessage = async (
     content: string,
     type: 'text' | 'image' | 'file' | 'audio' = 'text',
@@ -342,12 +392,25 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const updateRelationship = async (newRel: RelationshipType) => {
     if (!user || !otherUser) return;
-    setRelationship(newRel);
-    await supabase.from('contacts').upsert({
+    const { error: upsertErr } = await supabase.from('contacts').upsert({
       user_id: user.id,
       contact_id: otherUser.user_id,
       relationship: newRel,
     }, { onConflict: 'user_id,contact_id' });
+    if (upsertErr) {
+      toast({ title: 'Could not update relationship', description: upsertErr.message, variant: 'destructive' });
+      return;
+    }
+    // Confirm via re-select before mutating local state / cache.
+    const { data: confirmed } = await supabase
+      .from('contacts')
+      .select('relationship')
+      .eq('user_id', user.id)
+      .eq('contact_id', otherUser.user_id)
+      .maybeSingle();
+    const rel = (confirmed?.relationship ?? newRel) as RelationshipType;
+    setRelationship(rel);
+    try { localStorage.setItem(`rel:${user.id}:${otherUser.user_id}`, rel); } catch {}
     setShowRelSettings(false);
   };
 
@@ -408,9 +471,14 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const lastSeenMap = getLastSeenMessageIds();
 
-  const themeClass = isGroup ? '' : relationshipThemeClass[relationship];
-  const quickEmojis = isGroup ? ['👍', '😂', '🔥', '💪', '🎉', '❤️'] : relationshipEmojis[relationship];
-  const smartReplies = isGroup ? ['Hey everyone!', 'What\'s up?', 'Sounds good!', '😂😂'] : relationshipSmartReplies[relationship];
+  // Neutral fallbacks while relationship is still resolving (no flash to Friend).
+  const themeClass = isGroup || !relationship ? '' : relationshipThemeClass[relationship];
+  const quickEmojis = isGroup || !relationship
+    ? ['👍', '😂', '🔥', '💪', '🎉', '❤️']
+    : relationshipEmojis[relationship];
+  const smartReplies = isGroup || !relationship
+    ? ['Hey!', 'What\'s up?', 'Sounds good!', '😂😂']
+    : relationshipSmartReplies[relationship];
   const mentionedUsernames = participants.map(p => p.username);
 
   const visibleMessages = messages.filter(m => !deletedForMe.has(m.id));
@@ -423,7 +491,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         otherUser={otherUser}
         participants={participants}
         isTyping={isTyping}
-        relationship={relationship}
+        relationship={relationship ?? 'friend'}
         onBack={onBack}
         onViewProfile={(p) => { setViewingProfile(p); setShowProfile(true); }}
         onUpdateRelationship={updateRelationship}
@@ -459,6 +527,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   onScrollToMessage={scrollToMessage}
                   userId={user?.id}
                   mentionedUsernames={mentionedUsernames}
+                  reactions={reactionsByMessage[msg.id] || []}
+                  onToggleReaction={(emoji) => toggleReaction(msg.id, emoji)}
                 />
               );
             })}
