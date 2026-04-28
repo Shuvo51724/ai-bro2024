@@ -15,6 +15,8 @@ import { Link } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import type { Tables } from '@/integrations/supabase/types';
 import { format } from 'date-fns';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import StorageManager from '@/components/admin/StorageManager';
 
 type Profile = Tables<'profiles'>;
 
@@ -121,8 +123,15 @@ const Admin = () => {
       </div>
 
       <div className="mx-auto max-w-6xl p-4 space-y-6">
-        {/* Stats */}
-        <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
+        <Tabs defaultValue="users" className="w-full">
+          <TabsList className="bg-secondary/30">
+            <TabsTrigger value="users">Users</TabsTrigger>
+            <TabsTrigger value="storage">Storage</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="users" className="space-y-6 mt-4">
+            {/* Stats */}
+            <div className="grid gap-3 grid-cols-2 md:grid-cols-4">
           {[
             { label: 'Total Users', value: stats.users, icon: Users, color: 'text-primary', sub: `${onlineCount} online` },
             { label: 'Messages', value: stats.messages, icon: MessageCircle, color: 'text-online' },
@@ -142,7 +151,7 @@ const Admin = () => {
               </CardContent>
             </Card>
           ))}
-        </div>
+            </div>
 
         {/* User Management */}
         <Card className="bg-card border-border">
@@ -203,6 +212,12 @@ const Admin = () => {
             </ScrollArea>
           </CardContent>
         </Card>
+          </TabsContent>
+
+          <TabsContent value="storage" className="mt-4">
+            <StorageManager />
+          </TabsContent>
+        </Tabs>
       </div>
 
       {/* User Detail Dialog */}
