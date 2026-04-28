@@ -17,6 +17,7 @@ import type { Tables } from '@/integrations/supabase/types';
 import { format } from 'date-fns';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import StorageManager from '@/components/admin/StorageManager';
+import AdminPasswordGate from '@/components/admin/AdminPasswordGate';
 
 type Profile = Tables<'profiles'>;
 
@@ -122,6 +123,7 @@ const Admin = () => {
         </div>
       </div>
 
+      <AdminPasswordGate>
       <div className="mx-auto max-w-6xl p-4 space-y-6">
         <Tabs defaultValue="users" className="w-full">
           <TabsList className="bg-secondary/30">
@@ -219,6 +221,7 @@ const Admin = () => {
           </TabsContent>
         </Tabs>
       </div>
+      </AdminPasswordGate>
 
       {/* User Detail Dialog */}
       <Dialog open={showUserDialog} onOpenChange={setShowUserDialog}>
