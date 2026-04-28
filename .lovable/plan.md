@@ -1,68 +1,101 @@
-## Finish remaining work: reactions UI + relationship persistence guard
+# Storage Quota Plan (Free Plan Friendly)
 
-Voice/calls/stories are done — not touched.
+Current usage measured from your project:
+- `stories`: 74 MB / 31 files (avg 2.4 MB) — the main problem
+- `message-attachments`: 3.1 MB / 19 files
+- `avatars`: 632 KB / 2 files
 
-### 1. Message Reactions UI (table/RLS/realtime already exist)
+Total storage used: ~78 MB of the 1 GB free quota. Plenty of room — but stories will fill it fast if videos are uncapped.
 
-**New `src/hooks/useMessageReactions.ts`**
-- Input: `conversationId`.
-- Initial fetch: select `id, message_id, user_id, emoji` from `message_reactions` joined to `messages` filtered by `conversation_id` (one query using `messages!inner(conversation_id)` filter) — efficient single round-trip for the whole conversation.
-- Keep raw rows in a ref + state; derive `reactionsByMessage: Record<string, { emoji; count; reactedByMe; userIds[] }[]>` via `useMemo` (grouped by messageId+emoji, sorted by count desc).
-- Realtime: subscribe to a single channel `reactions-<conversationId>` listening to `postgres_changes` on `message_reactions` for INSERT and DELETE. Since postgres_changes cannot filter by a join, we filter client-side: keep a ref of known message IDs for the conversation (populated on fetch and from the outside via an exposed `trackMessageIds(ids)` — ChatView passes current message ids whenever `messages` changes). Drop events whose `message_id` is unknown.
-- `toggle(messageId, emoji)`:
-  - Check if my row exists for (messageId, emoji).
-  - **Optimistic**: immediately mutate local state (add synthetic row with a temp id, or remove real one).
-  - Fire DB call (`delete().match({ message_id, user_id, emoji })` or `insert({ message_id, user_id, emoji })`).
-  - On error: revert local state + toast.
-  - On success: if inserted, replace synthetic id with returned row id (reconciled by realtime INSERT anyway — dedupe by `(message_id, user_id, emoji)`).
-- Dedup guard: when realtime INSERT arrives for a reaction I already applied optimistically, merge by unique key `(message_id, user_id, emoji)` rather than appending.
+---
 
-**New `src/components/chat/ReactionPicker.tsx`**
-- Small popover pill with 6 emojis: ❤️ 😂 👍 😮 😢 🔥.
-- Props: `onPick(emoji)`, `open`, `onOpenChange`, plus children trigger.
-- Uses shadcn `Popover`. Trigger reused by MessageBubble.
+## 1. Upload-side caps (prevent the problem)
 
-**New `src/components/chat/MessageReactions.tsx`**
-- Props: `items: {emoji, count, reactedByMe}[]`, `onToggle(emoji)`.
-- Renders row of small chips: `{emoji} {count}`. Highlighted ring/bg when `reactedByMe`. Click → `onToggle(emoji)`. Hidden when `items` empty.
+**`CreateStoryDialog.tsx`** — before uploading:
+- Images: keep existing WebP compression, also reject if the original file is bigger than 25 MB before compression.
+- Videos: reject if file > **25 MB** OR duration > **40 seconds**. Probe duration with a hidden `<video>` element + `loadedmetadata`. Show a clear toast: "Videos must be under 25 MB and 40 seconds."
 
-**Edit `src/components/chat/MessageBubble.tsx`**
-- New props: `reactions?: {emoji; count; reactedByMe; userIds[]}[]`, `onToggleReaction?: (emoji: string) => void`.
-- Add a small "Add reaction" smiley button next to the existing `⋯` context menu button (same hover/focus visibility) that opens `ReactionPicker`.
-- Mobile long-press (500ms `pointerdown`→`pointerup` window with movement cancel) on the bubble also opens the picker.
-- Render `<MessageReactions>` just below the bubble content (inside the outer bubble wrapper, aligned to bubble side). Skipped when `msg.is_deleted`.
+**Chat image uploads** (verify `ChatView.tsx` / wherever images attach to messages): ensure they all route through `compressImage(file, 800, 800, 0.8)` like stories do. If any path skips compression, fix it.
 
-**Edit `src/components/chat/ChatView.tsx`**
-- Call `const { reactionsByMessage, toggle, trackMessageIds } = useMessageReactions(conversationId)`.
-- `useEffect` that calls `trackMessageIds(messages.map(m=>m.id))` when `messages` changes.
-- Pass `reactions={reactionsByMessage[msg.id] || []}` and `onToggleReaction={(e) => toggle(msg.id, e)}` to each `MessageBubble`.
+**Voice notes** (`VoiceRecorder.tsx`): already capped at 5 min + opus. No change.
 
-No new messages/DMs are sent for reactions. Purely `message_reactions` rows.
+---
 
-### 2. Relationship persistence guard (ChatView.tsx)
+## 2. Auto-cleanup (the biggest win)
 
-- Change `useState<RelationshipType>('friend')` → `useState<RelationshipType | null>(null)`.
-- On conversation mount (1-to-1 only), read `localStorage.getItem('rel:' + user.id + ':' + otherUserId)`; if the value is a valid enum member, `setRelationship(value)` immediately as a hint.
-- Existing contacts `maybeSingle` read: only call `setRelationship(contactRes.data.relationship)` after the DB resolves. If `data` is null, leave hint value (or `null` if no hint).
-- `updateRelationship(newRel)`:
-  - Do NOT optimistically set state from the chosen value alone.
-  - Perform `upsert`, then re-select the row (`contacts` select after upsert), and only then `setRelationship(confirmed)` and `localStorage.setItem('rel:…', confirmed)`.
-  - On failure, toast and leave prior state.
-- Realtime subscription on `contacts` for this pair: channel `contacts-<user.id>-<otherUserId>` listening to postgres_changes INSERT/UPDATE on `public.contacts` filtered by `user_id=eq.<user.id>` (my row — the `sync_relationship` trigger mirrors to my side when the peer updates). On event where `contact_id === otherUserId`, update state + localStorage.
-- Theme guard: `const themeClass = isGroup ? '' : (relationship ? relationshipThemeClass[relationship] : '')` so neutral theme renders while `null`. Likewise `quickEmojis`/`smartReplies` fall back to a neutral default when `relationship` is null.
-- Header/children that require a relationship value receive `relationship ?? 'friend'` only for rendering labels where a value is required, but theming stays neutral until resolved.
+Right now `stories` rows expire after 24h but the **files in the bucket are never deleted**. Same goes for files orphaned when a message is unsent.
 
-### Files
+**New edge function `cleanup-storage`** (runs every 6 hours via `pg_cron` + `pg_net`):
+- Delete expired story rows (`expires_at < now()`) and remove their storage objects.
+- Walk `stories` bucket, delete any object whose `media_url` is no longer referenced by a row (orphans).
+- Walk `message-attachments` bucket, delete any object not referenced by a `messages.file_url`.
+- Skip `avatars` (small, referenced by profiles).
+
+Schedule via SQL:
+```sql
+select cron.schedule('cleanup-storage-6h', '0 */6 * * *', $$
+  select net.http_post(
+    url := 'https://<project>.supabase.co/functions/v1/cleanup-storage',
+    headers := '{"Content-Type":"application/json","Authorization":"Bearer <anon>"}'::jsonb,
+    body := '{}'::jsonb
+  );
+$$);
+```
+
+---
+
+## 3. Admin Storage Manager (new section in `/admin`)
+
+A new "Storage" tab on `src/pages/Admin.tsx` with:
+
+**Live usage panel** — calls a new edge function `storage-stats` (admin-only, validates `has_role`) that returns:
+- per-bucket: file count, total bytes, % of 1 GB quota
+- total used vs 1 GB free-plan limit, with a progress bar that turns amber > 70%, red > 90%
+- breakdown by content type: text messages count, image messages count, voice notes count, video messages count, stories count
+
+**Bulk delete buttons** (each behind a confirmation dialog typing `DELETE` to confirm):
+- Delete all **text messages**
+- Delete all **chat images** (image-type messages + their files)
+- Delete all **chat videos** (video-type messages + their files)
+- Delete all **voice notes** (audio-type messages + their files)
+- Delete all **stories** (rows + bucket files)
+- Delete all **message attachments bucket** (nuke + reset)
+- Delete all **orphaned files** (safe option — only removes unreferenced storage objects)
+
+Each action calls a new admin-only edge function `admin-bulk-delete` that:
+1. Validates caller is admin via `has_role` RPC
+2. Accepts `{ category: 'text'|'image'|'video'|'voice'|'story'|'attachments_all'|'orphans' }`
+3. Deletes DB rows first (so realtime fires `DELETE` to clients), then storage objects
+4. Returns counts deleted
+
+---
+
+## Technical notes
+
+- Edge functions use `verify_jwt = false` + in-code JWT validation, then `has_role(user, 'admin')` check before any destructive action.
+- Bulk delete pages through storage in batches of 100 (Supabase Storage list limit) to avoid timeouts.
+- Add a `confirmation_text` parameter (`"DELETE"`) on bulk-delete to prevent accidents.
+- `storage-stats` is read-only; `admin-bulk-delete` is destructive — keep them as two separate functions for clearer security boundaries.
+
+---
+
+## Files to create / edit
 
 **Create**
-- `src/hooks/useMessageReactions.ts`
-- `src/components/chat/ReactionPicker.tsx`
-- `src/components/chat/MessageReactions.tsx`
+- `supabase/functions/cleanup-storage/index.ts`
+- `supabase/functions/storage-stats/index.ts`
+- `supabase/functions/admin-bulk-delete/index.ts`
+- `src/components/admin/StorageManager.tsx`
 
 **Edit**
-- `src/components/chat/MessageBubble.tsx`
-- `src/components/chat/ChatView.tsx`
+- `src/components/stories/CreateStoryDialog.tsx` — add 25 MB + 40 s video guards
+- `src/pages/Admin.tsx` — add "Storage" tab mounting `StorageManager`
+- `supabase/config.toml` — register the 3 new functions if needed
 
-### Verification
-- React ❤️ on a message: chip appears instantly (optimistic), remains after realtime INSERT echo (deduped). Other tab sees it within ~1s. Tap chip again → removed both tabs.
-- Set relationship to Brother → reload → still Brother, no Friend flash. Peer's tab updates live to Brother via realtime on `contacts`.
+**SQL (insert tool, not migration — contains project URL + anon key)**
+- Enable `pg_cron` and `pg_net`
+- Schedule `cleanup-storage-6h` cron job
+
+No schema changes needed — all existing tables are fine.
+
+Approve and I'll build it.
