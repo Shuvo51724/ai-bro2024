@@ -24,6 +24,7 @@ import {
   Trash2,
   RefreshCw,
   AlertTriangle,
+  Eraser,
 } from "lucide-react";
 
 interface Stats {
@@ -68,6 +69,7 @@ const StorageManager = () => {
   const [pending, setPending] = useState<Category | null>(null);
   const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState<Category | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -112,8 +114,86 @@ const StorageManager = () => {
   const pct = stats?.percentUsed ?? 0;
   const barColor = pct > 90 ? "bg-destructive" : pct > 70 ? "bg-amber-500" : "bg-primary";
 
+  const clearCache = async () => {
+    setClearingCache(true);
+    let serverDeleted = 0;
+    try {
+      // 1. Server-side: trigger cleanup-storage (removes orphan files + expired stories)
+      try {
+        const { data } = await supabase.functions.invoke("cleanup-storage");
+        serverDeleted = (data as any)?.deletedFiles ?? (data as any)?.deleted ?? 0;
+      } catch {
+        // non-fatal
+      }
+
+      // 2. Client-side: caches API
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+
+      // 3. Service workers
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+
+      // 4. Local/session storage (preserve auth so admin stays logged in)
+      try {
+        const authKeys: { k: string; v: string }[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && (k.startsWith("sb-") || k.includes("supabase.auth"))) {
+            authKeys.push({ k, v: localStorage.getItem(k) || "" });
+          }
+        }
+        localStorage.clear();
+        sessionStorage.clear();
+        authKeys.forEach(({ k, v }) => localStorage.setItem(k, v));
+      } catch {
+        // ignore
+      }
+
+      toast({
+        title: "Cache cleared",
+        description: `Cleared browser cache + ${serverDeleted} orphan files. Reloading…`,
+      });
+
+      setTimeout(() => window.location.reload(), 1200);
+    } catch (err: any) {
+      toast({ title: "Clear failed", description: err.message, variant: "destructive" });
+      setClearingCache(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      {/* Clear cache */}
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-3">
+          <CardTitle className="font-display text-base flex items-center gap-2">
+            <Eraser className="h-4 w-4 text-primary" /> Clear Cache
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <p className="text-xs text-muted-foreground max-w-md">
+            Removes orphaned storage files on the server, then clears this browser's service worker, cache storage, and local data. You'll stay logged in. The page will reload.
+          </p>
+          <Button
+            onClick={clearCache}
+            disabled={clearingCache}
+            variant="outline"
+            className="shrink-0"
+          >
+            {clearingCache ? (
+              <><RefreshCw className="h-4 w-4 mr-1.5 animate-spin" /> Clearing…</>
+            ) : (
+              <><Eraser className="h-4 w-4 mr-1.5" /> Clear Cache Now</>
+            )}
+          </Button>
+        </CardContent>
+      </Card>
+
       {/* Usage panel */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3 flex-row items-center justify-between">
