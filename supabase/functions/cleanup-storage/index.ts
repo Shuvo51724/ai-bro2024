@@ -1,0 +1,115 @@
+import { createClient } from "npm:@supabase/supabase-js@2.45.0";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+};
+
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
+const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
+  const result: Record<string, number> = {
+    expiredStories: 0,
+    storyOrphans: 0,
+    attachmentOrphans: 0,
+  };
+
+  try {
+    // 1. Delete expired story rows + their files
+    const { data: expired } = await admin
+      .from("stories")
+      .select("id, media_url")
+      .lt("expires_at", new Date().toISOString());
+    if (expired && expired.length) {
+      const paths = expired
+        .map((s) => extractPath("stories", s.media_url))
+        .filter((p): p is string => !!p);
+      if (paths.length) {
+        await admin.storage.from("stories").remove(paths);
+      }
+      await admin
+        .from("stories")
+        .delete()
+        .in("id", expired.map((s) => s.id));
+      result.expiredStories = expired.length;
+    }
+
+    // 2. Walk stories bucket; remove files not referenced by any row
+    const storyUrls = new Set<string>();
+    {
+      const { data } = await admin.from("stories").select("media_url");
+      data?.forEach((r: any) => storyUrls.add(r.media_url));
+    }
+    result.storyOrphans = await pruneBucket(admin, "stories", storyUrls);
+
+    // 3. Walk message-attachments bucket
+    const attUrls = new Set<string>();
+    {
+      const { data } = await admin
+        .from("messages")
+        .select("file_url")
+        .not("file_url", "is", null);
+      data?.forEach((r: any) => r.file_url && attUrls.add(r.file_url));
+    }
+    result.attachmentOrphans = await pruneBucket(admin, "message-attachments", attUrls);
+
+    return json({ ok: true, ...result });
+  } catch (err) {
+    return json({ error: (err as Error).message, ...result }, 500);
+  }
+});
+
+function extractPath(bucket: string, url: string | null): string | null {
+  if (!url) return null;
+  const marker = `/storage/v1/object/public/${bucket}/`;
+  const idx = url.indexOf(marker);
+  if (idx === -1) return null;
+  return decodeURIComponent(url.slice(idx + marker.length));
+}
+
+async function pruneBucket(
+  admin: ReturnType<typeof createClient>,
+  bucket: string,
+  referencedUrls: Set<string>,
+): Promise<number> {
+  const referencedPaths = new Set<string>();
+  referencedUrls.forEach((u) => {
+    const p = extractPath(bucket, u);
+    if (p) referencedPaths.add(p);
+  });
+
+  const allPaths: string[] = [];
+  async function walk(prefix: string) {
+    const { data, error } = await admin.storage.from(bucket).list(prefix, { limit: 1000 });
+    if (error || !data) return;
+    for (const entry of data) {
+      const full = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if ((entry as any).id === null || entry.metadata == null) {
+        await walk(full);
+      } else {
+        allPaths.push(full);
+      }
+    }
+  }
+  await walk("");
+
+  const orphans = allPaths.filter((p) => !referencedPaths.has(p));
+  if (orphans.length) {
+    // batch removal in 100s
+    for (let i = 0; i < orphans.length; i += 100) {
+      await admin.storage.from(bucket).remove(orphans.slice(i, i + 100));
+    }
+  }
+  return orphans.length;
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}
