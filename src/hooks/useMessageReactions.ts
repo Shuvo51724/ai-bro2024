@@ -1,0 +1,177 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '@/integrations/supabase/client';
+import { useAuth } from '@/contexts/AuthContext';
+import { useToast } from '@/hooks/use-toast';
+
+export interface ReactionRow {
+  id: string;
+  message_id: string;
+  user_id: string;
+  emoji: string;
+}
+
+export interface AggregatedReaction {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+  userIds: string[];
+}
+
+/**
+ * Manages message reactions for a conversation.
+ * - Loads all reactions for messages in the conversation up-front.
+ * - Subscribes to realtime INSERT/DELETE on message_reactions, filtering by
+ *   known message ids (postgres_changes can't filter by a join).
+ * - Optimistic toggle so the UI feels instant.
+ */
+export function useMessageReactions(conversationId: string | null | undefined) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const [rows, setRows] = useState<ReactionRow[]>([]);
+  const knownMessageIds = useRef<Set<string>>(new Set());
+
+  // Allow ChatView to keep the known-message-id set in sync as messages stream in.
+  const trackMessageIds = useCallback((ids: string[]) => {
+    const set = knownMessageIds.current;
+    for (const id of ids) set.add(id);
+  }, []);
+
+  // Initial fetch + realtime subscription.
+  useEffect(() => {
+    if (!conversationId) return;
+    let cancelled = false;
+
+    (async () => {
+      // Inner-join filter on messages.conversation_id keeps payload tight.
+      const { data, error } = await supabase
+        .from('message_reactions')
+        .select('id, message_id, user_id, emoji, messages!inner(conversation_id)')
+        .eq('messages.conversation_id', conversationId);
+      if (cancelled) return;
+      if (error) {
+        console.error('[reactions] fetch failed', error);
+        return;
+      }
+      const clean: ReactionRow[] = (data || []).map((r: any) => ({
+        id: r.id,
+        message_id: r.message_id,
+        user_id: r.user_id,
+        emoji: r.emoji,
+      }));
+      for (const r of clean) knownMessageIds.current.add(r.message_id);
+      setRows(clean);
+    })();
+
+    const channel = supabase
+      .channel(`reactions-${conversationId}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'message_reactions' },
+        (payload) => {
+          const r = payload.new as ReactionRow;
+          if (!knownMessageIds.current.has(r.message_id)) return;
+          setRows((prev) => {
+            // Dedup by (message_id, user_id, emoji) to merge with optimistic rows.
+            const filtered = prev.filter(
+              (x) => !(x.message_id === r.message_id && x.user_id === r.user_id && x.emoji === r.emoji),
+            );
+            return [...filtered, r];
+          });
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'DELETE', schema: 'public', table: 'message_reactions' },
+        (payload) => {
+          const r = payload.old as Partial<ReactionRow>;
+          if (!r.id) return;
+          setRows((prev) => prev.filter((x) => x.id !== r.id));
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [conversationId]);
+
+  const reactionsByMessage = useMemo(() => {
+    const out: Record<string, AggregatedReaction[]> = {};
+    const buckets = new Map<string, Map<string, ReactionRow[]>>();
+    for (const r of rows) {
+      let byEmoji = buckets.get(r.message_id);
+      if (!byEmoji) {
+        byEmoji = new Map();
+        buckets.set(r.message_id, byEmoji);
+      }
+      const arr = byEmoji.get(r.emoji) || [];
+      arr.push(r);
+      byEmoji.set(r.emoji, arr);
+    }
+    for (const [msgId, byEmoji] of buckets) {
+      const list: AggregatedReaction[] = [];
+      for (const [emoji, arr] of byEmoji) {
+        list.push({
+          emoji,
+          count: arr.length,
+          reactedByMe: !!user && arr.some((r) => r.user_id === user.id),
+          userIds: arr.map((r) => r.user_id),
+        });
+      }
+      list.sort((a, b) => b.count - a.count);
+      out[msgId] = list;
+    }
+    return out;
+  }, [rows, user]);
+
+  const toggle = useCallback(
+    async (messageId: string, emoji: string) => {
+      if (!user) return;
+      const existing = rows.find(
+        (r) => r.message_id === messageId && r.user_id === user.id && r.emoji === emoji,
+      );
+      if (existing) {
+        // Optimistic remove
+        setRows((prev) => prev.filter((r) => r.id !== existing.id));
+        const { error } = await supabase
+          .from('message_reactions')
+          .delete()
+          .match({ message_id: messageId, user_id: user.id, emoji });
+        if (error) {
+          setRows((prev) => [...prev, existing]);
+          toast({ title: 'Could not remove reaction', description: error.message, variant: 'destructive' });
+        }
+      } else {
+        // Optimistic add with synthetic id
+        const tempId = `tmp-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+        const optimistic: ReactionRow = { id: tempId, message_id: messageId, user_id: user.id, emoji };
+        knownMessageIds.current.add(messageId);
+        setRows((prev) => [...prev, optimistic]);
+        const { data, error } = await supabase
+          .from('message_reactions')
+          .insert({ message_id: messageId, user_id: user.id, emoji })
+          .select('id, message_id, user_id, emoji')
+          .single();
+        if (error) {
+          setRows((prev) => prev.filter((r) => r.id !== tempId));
+          toast({ title: 'Could not add reaction', description: error.message, variant: 'destructive' });
+          return;
+        }
+        if (data) {
+          // Replace synthetic with real row (and dedupe in case realtime arrived first)
+          setRows((prev) => {
+            const withoutTemp = prev.filter((r) => r.id !== tempId);
+            const withoutDupe = withoutTemp.filter(
+              (r) => !(r.message_id === data.message_id && r.user_id === data.user_id && r.emoji === data.emoji),
+            );
+            return [...withoutDupe, data as ReactionRow];
+          });
+        }
+      }
+    },
+    [rows, user, toast],
+  );
+
+  return { reactionsByMessage, toggle, trackMessageIds };
+}
