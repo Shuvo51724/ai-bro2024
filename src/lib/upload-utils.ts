@@ -36,7 +36,14 @@ export const uploadWithProgress = (
       xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
       xhr.setRequestHeader('apikey', SUPABASE_PUBLISHABLE_KEY);
       xhr.setRequestHeader('x-upsert', 'true');
-      if ((file as File).type) xhr.setRequestHeader('Content-Type', (file as File).type);
+      // Strip codec parameters (e.g. "audio/webm;codecs=opus" -> "audio/webm")
+      // because Supabase Storage's allowed_mime_types check does exact-string
+      // matching on the Content-Type header.
+      const rawType = (file as File).type;
+      if (rawType) {
+        const cleanType = rawType.split(';')[0].trim();
+        xhr.setRequestHeader('Content-Type', cleanType);
+      }
 
       xhr.upload.onprogress = (event) => {
         if (!event.lengthComputable || !onProgress) return;

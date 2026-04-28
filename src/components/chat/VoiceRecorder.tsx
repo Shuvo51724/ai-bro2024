@@ -47,7 +47,9 @@ const VoiceRecorder = ({ onSend, onCancel }: VoiceRecorderProps) => {
         rec.onstop = () => {
           streamRef.current?.getTracks().forEach(t => t.stop());
           if (cancelledRef.current) return;
-          const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
+          // Strip codec suffix so Storage's MIME allowlist accepts the upload.
+          const cleanType = (rec.mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+          const blob = new Blob(chunksRef.current, { type: cleanType });
           const dur = Date.now() - startRef.current;
           onSend(blob, dur);
         };

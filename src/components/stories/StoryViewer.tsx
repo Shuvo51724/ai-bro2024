@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
-import { X, ChevronLeft, ChevronRight, Eye, Play, Pause } from 'lucide-react';
+import { X, ChevronLeft, ChevronRight, Eye, Play, Pause, Trash2 } from 'lucide-react';
 import { format } from 'date-fns';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Tables } from '@/integrations/supabase/types';
@@ -20,18 +20,73 @@ interface StoryGroup {
 interface StoryViewerProps {
   group: StoryGroup;
   onClose: () => void;
+  onDeleted?: () => void;
 }
 
-const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
+const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
   const { user } = useAuth();
   const [currentIndex, setCurrentIndex] = useState(0);
   const [viewCount, setViewCount] = useState(0);
   const [videoProgress, setVideoProgress] = useState(0); // 0..1 for active video
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [isPaused, setIsPaused] = useState(false);
+  const [reacting, setReacting] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const story = group.stories[currentIndex];
   const isVideo = story?.media_type === 'video';
+  const isOwner = story?.user_id === user?.id;
+
+  const handleDelete = async () => {
+    if (!story || !isOwner) return;
+    if (!confirm('Delete this story?')) return;
+    await supabase.from('stories').delete().eq('id', story.id);
+    if (onDeleted) onDeleted();
+    else onClose();
+  };
+
+  const sendReaction = async (emoji: string) => {
+    if (!user || !story || isOwner || reacting) return;
+    setReacting(true);
+    try {
+      // Find or create the direct conversation with the story owner
+      const { data: myParts } = await supabase
+        .from('conversation_participants')
+        .select('conversation_id')
+        .eq('user_id', user.id);
+      const myIds = (myParts || []).map(p => p.conversation_id);
+      let convoId: string | null = null;
+      if (myIds.length) {
+        const { data: shared } = await supabase
+          .from('conversation_participants')
+          .select('conversation_id, conversations!inner(type)')
+          .eq('user_id', story.user_id)
+          .in('conversation_id', myIds);
+        const direct = (shared || []).find((r: any) => r.conversations?.type === 'direct');
+        if (direct) convoId = direct.conversation_id;
+      }
+      if (!convoId) {
+        const { data: newConv } = await supabase
+          .from('conversations').insert({ type: 'direct' }).select('id').single();
+        if (newConv) {
+          convoId = newConv.id;
+          await supabase.from('conversation_participants').insert([
+            { conversation_id: convoId, user_id: user.id },
+            { conversation_id: convoId, user_id: story.user_id },
+          ]);
+        }
+      }
+      if (convoId) {
+        await supabase.from('messages').insert({
+          conversation_id: convoId,
+          sender_id: user.id,
+          content: `Reacted ${emoji} to your story`,
+          message_type: 'text' as any,
+        });
+      }
+    } finally {
+      setReacting(false);
+    }
+  };
 
   useEffect(() => {
     if (!story || !user) return;
@@ -214,11 +269,36 @@ const StoryViewer = ({ group, onClose }: StoryViewerProps) => {
           <ChevronRight className="h-6 w-6 text-foreground" />
         </button>
 
-        {/* View count for owner */}
-        {story.user_id === user?.id && (
-          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full bg-background/70 px-3 py-1.5 backdrop-blur-sm">
-            <Eye className="h-4 w-4 text-muted-foreground" />
-            <span className="text-sm text-muted-foreground">{viewCount}</span>
+        {/* Owner: view count + delete */}
+        {isOwner && (
+          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2">
+            <div className="flex items-center gap-1.5 rounded-full bg-background/70 px-3 py-1.5 backdrop-blur-sm">
+              <Eye className="h-4 w-4 text-muted-foreground" />
+              <span className="text-sm text-muted-foreground">{viewCount}</span>
+            </div>
+            <button
+              onClick={handleDelete}
+              className="flex items-center gap-1 rounded-full bg-destructive/90 px-3 py-1.5 text-xs text-destructive-foreground hover:bg-destructive"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Delete
+            </button>
+          </div>
+        )}
+
+        {/* Viewer: quick reactions */}
+        {!isOwner && (
+          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-background/70 px-2 py-1.5 backdrop-blur-sm">
+            {['❤️','😂','🔥','👍','😮','😢'].map((emoji) => (
+              <button
+                key={emoji}
+                onClick={() => sendReaction(emoji)}
+                disabled={reacting}
+                className="text-xl px-1.5 py-0.5 rounded-full hover:bg-foreground/10 active:scale-90 transition-transform disabled:opacity-50"
+                aria-label={`React ${emoji}`}
+              >
+                {emoji}
+              </button>
+            ))}
           </div>
         )}
       </div>
