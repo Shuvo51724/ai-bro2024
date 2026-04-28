@@ -491,7 +491,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         otherUser={otherUser}
         participants={participants}
         isTyping={isTyping}
-        relationship={relationship}
+        relationship={relationship ?? 'friend'}
         onBack={onBack}
         onViewProfile={(p) => { setViewingProfile(p); setShowProfile(true); }}
         onUpdateRelationship={updateRelationship}
