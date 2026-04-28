@@ -1,7 +1,7 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
-import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
@@ -9,6 +9,9 @@ import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
 import { useState, useRef, useEffect } from 'react';
+import ReactionPicker from './ReactionPicker';
+import MessageReactions from './MessageReactions';
+import type { AggregatedReaction } from '@/hooks/useMessageReactions';
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
@@ -52,6 +55,8 @@ interface MessageBubbleProps {
   onScrollToMessage?: (msgId: string) => void;
   userId?: string;
   mentionedUsernames?: string[];
+  reactions?: AggregatedReaction[];
+  onToggleReaction?: (emoji: string) => void;
 }
 
 /**
@@ -119,6 +124,7 @@ const renderMessageContent = (text: string, mentionedUsernames: string[]) => {
 const MessageBubble = ({
   msg, isMine, isGroup, senderName, replyMessage, seenBy,
   onReply, onUnsend, onDeleteForMe, onScrollToMessage, userId, mentionedUsernames = [],
+  reactions = [], onToggleReaction,
 }: MessageBubbleProps) => {
   const [imgLightboxOpen, setImgLightboxOpen] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -126,6 +132,24 @@ const MessageBubble = ({
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [videoErrored, setVideoErrored] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressFired = useRef(false);
+
+  const startLongPress = () => {
+    longPressFired.current = false;
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    longPressTimer.current = setTimeout(() => {
+      longPressFired.current = true;
+      setPickerOpen(true);
+    }, 500);
+  };
+  const cancelLongPress = () => {
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
 
   // Audio player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -241,6 +265,23 @@ const MessageBubble = ({
             ? 'top-1 right-1 sm:top-0 sm:right-auto sm:-left-20'
             : 'top-1 left-1 sm:top-0 sm:left-auto sm:-right-20'
         )}>
+          {onToggleReaction && (
+            <ReactionPicker
+              open={pickerOpen}
+              onOpenChange={setPickerOpen}
+              onPick={(e) => onToggleReaction(e)}
+              side="top"
+              align={isMine ? 'end' : 'start'}
+            >
+              <button
+                type="button"
+                className="h-7 w-7 rounded-full bg-card/80 backdrop-blur flex items-center justify-center shadow-sm border border-border hover:bg-accent transition-colors"
+                aria-label="Add reaction"
+              >
+                <Smile className="h-3.5 w-3.5" />
+              </button>
+            </ReactionPicker>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button className="h-7 w-7 rounded-full bg-card/80 backdrop-blur flex items-center justify-center shadow-sm border border-border hover:bg-accent transition-colors">
@@ -273,6 +314,18 @@ const MessageBubble = ({
               ? 'bg-chat-bubble-sent text-chat-bubble-sent-fg rounded-br-md'
               : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md')
           )}
+          onPointerDown={(e) => {
+            // Only long-press on touch (avoid interfering with mouse selection / clicks).
+            if (e.pointerType === 'touch' && onToggleReaction) startLongPress();
+          }}
+          onPointerUp={cancelLongPress}
+          onPointerLeave={cancelLongPress}
+          onPointerMove={(e) => {
+            if (longPressTimer.current && (Math.abs(e.movementX) > 4 || Math.abs(e.movementY) > 4)) cancelLongPress();
+          }}
+          onContextMenu={(e) => {
+            if (longPressFired.current) e.preventDefault();
+          }}
         >
           {isGroup && !isMine && !isMediaOnly && (
             <p className="text-[11px] font-semibold text-primary mb-0.5">{senderName}</p>
@@ -526,6 +579,15 @@ const MessageBubble = ({
             </div>
           )}
         </div>
+
+        {/* Reaction chips */}
+        {onToggleReaction && (
+          <MessageReactions
+            items={reactions}
+            onToggle={(e) => onToggleReaction(e)}
+            align={isMine ? 'end' : 'start'}
+          />
+        )}
 
         {/* Seen by avatars (Messenger style) */}
         {isMine && seenBy && seenBy.length > 0 && (
