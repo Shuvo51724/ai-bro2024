@@ -1,0 +1,250 @@
+import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import {
+  Database,
+  HardDrive,
+  Image as ImageIcon,
+  Video,
+  Mic,
+  FileText,
+  Sparkles,
+  Trash2,
+  RefreshCw,
+  AlertTriangle,
+} from "lucide-react";
+
+interface Stats {
+  buckets: Record<string, { files: number; bytes: number }>;
+  totalBytes: number;
+  limitBytes: number;
+  percentUsed: number;
+  messagesByType: Record<string, number>;
+  storyCount: number;
+}
+
+type Category =
+  | "text"
+  | "image"
+  | "video"
+  | "voice"
+  | "story"
+  | "attachments_all"
+  | "orphans";
+
+const fmtBytes = (b: number) => {
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1)} MB`;
+  return `${(b / 1024 / 1024 / 1024).toFixed(2)} GB`;
+};
+
+const ACTIONS: { key: Category; label: string; icon: any; danger?: boolean; desc: string }[] = [
+  { key: "text", label: "All text messages", icon: FileText, desc: "Removes every text-only message." },
+  { key: "image", label: "All chat images", icon: ImageIcon, desc: "Removes image messages and their files." },
+  { key: "video", label: "All chat videos", icon: Video, desc: "Removes video messages and their files." },
+  { key: "voice", label: "All voice notes", icon: Mic, desc: "Removes audio messages and their files." },
+  { key: "story", label: "All stories", icon: Sparkles, desc: "Removes every story and its media." },
+  { key: "attachments_all", label: "Wipe attachments bucket", icon: HardDrive, danger: true, desc: "Deletes every file in the message-attachments bucket." },
+  { key: "orphans", label: "Clean orphan files (safe)", icon: RefreshCw, desc: "Only removes storage files no longer referenced by any row." },
+];
+
+const StorageManager = () => {
+  const { toast } = useToast();
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [pending, setPending] = useState<Category | null>(null);
+  const [confirmText, setConfirmText] = useState("");
+  const [busy, setBusy] = useState<Category | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("storage-stats");
+      if (error) throw error;
+      setStats(data as Stats);
+    } catch (err: any) {
+      toast({ title: "Failed to load stats", description: err.message, variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const runDelete = async () => {
+    if (!pending) return;
+    setBusy(pending);
+    try {
+      const { data, error } = await supabase.functions.invoke("admin-bulk-delete", {
+        body: { category: pending, confirmation_text: confirmText },
+      });
+      if (error) throw error;
+      const d = data as { deletedRows: number; deletedFiles: number };
+      toast({
+        title: "Done",
+        description: `Deleted ${d.deletedRows} rows and ${d.deletedFiles} files.`,
+      });
+      setPending(null);
+      setConfirmText("");
+      load();
+    } catch (err: any) {
+      toast({ title: "Delete failed", description: err.message, variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const pct = stats?.percentUsed ?? 0;
+  const barColor = pct > 90 ? "bg-destructive" : pct > 70 ? "bg-amber-500" : "bg-primary";
+
+  return (
+    <div className="space-y-6">
+      {/* Usage panel */}
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-3 flex-row items-center justify-between">
+          <CardTitle className="font-display text-base flex items-center gap-2">
+            <HardDrive className="h-4 w-4 text-primary" /> Storage Usage
+          </CardTitle>
+          <Button size="sm" variant="ghost" onClick={load} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </Button>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {!stats ? (
+            <p className="text-sm text-muted-foreground">{loading ? "Loading…" : "No data."}</p>
+          ) : (
+            <>
+              <div>
+                <div className="flex items-baseline justify-between mb-1.5">
+                  <span className="text-sm text-muted-foreground">
+                    {fmtBytes(stats.totalBytes)} of {fmtBytes(stats.limitBytes)} used
+                  </span>
+                  <span className={`text-sm font-semibold ${pct > 90 ? "text-destructive" : pct > 70 ? "text-amber-500" : "text-foreground"}`}>
+                    {pct}%
+                  </span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-secondary">
+                  <div className={`h-full ${barColor} transition-all`} style={{ width: `${Math.min(100, pct)}%` }} />
+                </div>
+                {pct > 70 && (
+                  <p className="mt-2 text-xs flex items-center gap-1.5 text-amber-500">
+                    <AlertTriangle className="h-3 w-3" />
+                    Approaching free-plan limit. Consider cleaning orphans or old media.
+                  </p>
+                )}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-3">
+                {Object.entries(stats.buckets).map(([name, b]) => (
+                  <div key={name} className="rounded-lg bg-secondary/30 p-3">
+                    <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{name}</p>
+                    <p className="text-lg font-bold font-display text-foreground">{fmtBytes(b.bytes)}</p>
+                    <p className="text-xs text-muted-foreground">{b.files} files</p>
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 pt-2">
+                {[
+                  { l: "Text", v: stats.messagesByType.text, i: FileText },
+                  { l: "Images", v: stats.messagesByType.image, i: ImageIcon },
+                  { l: "Videos", v: stats.messagesByType.video, i: Video },
+                  { l: "Voice", v: stats.messagesByType.audio, i: Mic },
+                  { l: "Files", v: stats.messagesByType.file, i: Database },
+                  { l: "Stories", v: stats.storyCount, i: Sparkles },
+                ].map((m) => (
+                  <div key={m.l} className="rounded-lg bg-secondary/20 p-2.5">
+                    <div className="flex items-center justify-between">
+                      <m.i className="h-3.5 w-3.5 text-muted-foreground" />
+                      <span className="text-sm font-semibold text-foreground">{m.v ?? 0}</span>
+                    </div>
+                    <p className="text-[10px] text-muted-foreground mt-0.5">{m.l}</p>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Bulk actions */}
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-3">
+          <CardTitle className="font-display text-base flex items-center gap-2">
+            <Trash2 className="h-4 w-4 text-destructive" /> Bulk Delete
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {ACTIONS.map((a) => (
+              <button
+                key={a.key}
+                disabled={!!busy}
+                onClick={() => { setPending(a.key); setConfirmText(""); }}
+                className={`flex items-start gap-3 rounded-lg p-3 text-left transition-colors ${
+                  a.danger
+                    ? "bg-destructive/10 hover:bg-destructive/20 border border-destructive/30"
+                    : "bg-secondary/20 hover:bg-secondary/40 border border-transparent"
+                } disabled:opacity-50`}
+              >
+                <a.icon className={`h-4 w-4 mt-0.5 shrink-0 ${a.danger ? "text-destructive" : "text-foreground"}`} />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">{a.label}</p>
+                  <p className="text-xs text-muted-foreground">{a.desc}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Confirm dialog */}
+      <Dialog open={!!pending} onOpenChange={(o) => !o && setPending(null)}>
+        <DialogContent className="sm:max-w-sm bg-card">
+          <DialogHeader>
+            <DialogTitle className="font-display flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-destructive" /> Confirm Deletion
+            </DialogTitle>
+            <DialogDescription>
+              This is permanent. Type <span className="font-mono font-bold text-destructive">DELETE</span> to confirm.
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={confirmText}
+            onChange={(e) => setConfirmText(e.target.value)}
+            placeholder="DELETE"
+            className="bg-secondary/50"
+            autoFocus
+          />
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setPending(null)} disabled={!!busy}>Cancel</Button>
+            <Button
+              variant="destructive"
+              disabled={confirmText !== "DELETE" || !!busy}
+              onClick={runDelete}
+            >
+              {busy ? "Deleting…" : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+};
+
+export default StorageManager;
