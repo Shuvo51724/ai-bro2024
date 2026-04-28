@@ -11,6 +11,26 @@ import { uploadWithProgress } from '@/lib/upload-utils';
 import { compressImage } from '@/lib/image-utils';
 import { Progress } from '@/components/ui/progress';
 
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB
+const MAX_VIDEO_SECONDS = 40;
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB before compression
+
+const probeVideoDuration = (file: File) =>
+  new Promise<number>((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const v = document.createElement('video');
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => {
+      URL.revokeObjectURL(url);
+      resolve(v.duration);
+    };
+    v.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Could not read video'));
+    };
+    v.src = url;
+  });
+
 interface CreateStoryDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -27,12 +47,50 @@ const CreateStoryDialog = ({ open, onOpenChange, onCreated }: CreateStoryDialogP
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
 
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
-    if (f) {
-      setFile(f);
-      setPreview(URL.createObjectURL(f));
+    if (!f) return;
+    e.target.value = '';
+
+    if (f.type.startsWith('video/')) {
+      if (f.size > MAX_VIDEO_BYTES) {
+        toast({
+          title: 'Video too large',
+          description: 'Videos must be under 25 MB.',
+          variant: 'destructive',
+        });
+        return;
+      }
+      try {
+        const dur = await probeVideoDuration(f);
+        if (dur > MAX_VIDEO_SECONDS) {
+          toast({
+            title: 'Video too long',
+            description: `Videos must be under ${MAX_VIDEO_SECONDS} seconds (yours is ${Math.round(dur)}s).`,
+            variant: 'destructive',
+          });
+          return;
+        }
+      } catch {
+        toast({ title: 'Unsupported video', variant: 'destructive' });
+        return;
+      }
+    } else if (f.type.startsWith('image/')) {
+      if (f.size > MAX_IMAGE_BYTES) {
+        toast({
+          title: 'Image too large',
+          description: 'Images must be under 25 MB.',
+          variant: 'destructive',
+        });
+        return;
+      }
+    } else {
+      toast({ title: 'Unsupported file type', variant: 'destructive' });
+      return;
     }
+
+    setFile(f);
+    setPreview(URL.createObjectURL(f));
   };
 
   const handleSubmit = async () => {
