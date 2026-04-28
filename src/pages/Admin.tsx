@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Users, MessageCircle, Activity, Shield, ArrowLeft, Ban, Eye, Search, UserCog, Lock, Unlock } from 'lucide-react';
+import { Users, MessageCircle, Activity, Shield, ArrowLeft, Ban, Eye, Search, UserCog, Lock, Unlock, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import type { Tables } from '@/integrations/supabase/types';
@@ -30,6 +30,9 @@ const Admin = () => {
   const [selectedUser, setSelectedUser] = useState<(Profile & { is_banned?: boolean }) | null>(null);
   const [showUserDialog, setShowUserDialog] = useState(false);
   const [showBanConfirm, setShowBanConfirm] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -68,6 +71,27 @@ const Admin = () => {
     toast({ title: newBanned ? 'User banned' : 'User unbanned' });
     setShowBanConfirm(false);
     setShowUserDialog(false);
+    fetchData();
+  };
+
+  const deleteUser = async (target: Profile) => {
+    setIsDeleting(true);
+    const { data, error } = await supabase.functions.invoke('admin-delete-user', {
+      body: { target_user_id: target.user_id, confirm_username: target.username },
+    });
+    setIsDeleting(false);
+    if (error || (data as any)?.error) {
+      toast({
+        title: 'Delete failed',
+        description: (data as any)?.error || error?.message || 'Unknown error',
+        variant: 'destructive',
+      });
+      return;
+    }
+    toast({ title: 'User deleted', description: `${target.username} has been permanently removed.` });
+    setShowDeleteConfirm(false);
+    setShowUserDialog(false);
+    setDeleteConfirmText('');
     fetchData();
   };
 
@@ -273,10 +297,10 @@ const Admin = () => {
                 </div>
               )}
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex flex-col gap-2 pt-2">
                 <Button
                   variant={selectedUser.is_banned ? 'default' : 'destructive'}
-                  className="flex-1"
+                  className="w-full"
                   onClick={() => setShowBanConfirm(true)}
                 >
                   {selectedUser.is_banned ? (
@@ -285,6 +309,15 @@ const Admin = () => {
                     <><Ban className="h-4 w-4 mr-1" /> Ban User</>
                   )}
                 </Button>
+                {selectedUser.user_id !== user?.id && (
+                  <Button
+                    variant="outline"
+                    className="w-full border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground"
+                    onClick={() => { setDeleteConfirmText(''); setShowDeleteConfirm(true); }}
+                  >
+                    <Trash2 className="h-4 w-4 mr-1" /> Delete User Permanently
+                  </Button>
+                )}
               </div>
             </div>
           )}
@@ -311,6 +344,43 @@ const Admin = () => {
               onClick={() => selectedUser && toggleBan(selectedUser)}
             >
               {selectedUser?.is_banned ? 'Unban' : 'Ban'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Confirmation */}
+      <Dialog open={showDeleteConfirm} onOpenChange={(o) => { setShowDeleteConfirm(o); if (!o) setDeleteConfirmText(''); }}>
+        <DialogContent className="sm:max-w-sm bg-card">
+          <DialogHeader>
+            <DialogTitle className="font-display text-destructive flex items-center gap-2">
+              <Trash2 className="h-4 w-4" /> Delete User Permanently?
+            </DialogTitle>
+            <DialogDescription>
+              This will permanently remove <span className="font-semibold text-foreground">{selectedUser?.username}</span> and ALL their data:
+              account, profile, messages, stories, attachments, contacts, and reactions. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Label className="text-xs text-muted-foreground">
+              Type <span className="font-mono text-foreground">{selectedUser?.username}</span> to confirm:
+            </Label>
+            <Input
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="username"
+              className="bg-secondary/50"
+              autoFocus
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setShowDeleteConfirm(false)} disabled={isDeleting}>Cancel</Button>
+            <Button
+              variant="destructive"
+              disabled={isDeleting || deleteConfirmText !== selectedUser?.username}
+              onClick={() => selectedUser && deleteUser(selectedUser)}
+            >
+              {isDeleting ? 'Deleting...' : 'Delete Forever'}
             </Button>
           </DialogFooter>
         </DialogContent>
