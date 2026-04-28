@@ -28,38 +28,16 @@ Deno.serve(async (req) => {
     });
     if (roleErr || !hasRole) return json({ error: "Forbidden" }, 403);
 
-    // Per-bucket stats
-    const { data: buckets } = await admin
-      .from("objects" as any)
-      .select("*")
-      .limit(0); // placeholder - we use raw rpc-like via storage schema below
-
-    // Use direct SQL via service-role client through PostgREST is not available for storage.objects;
-    // instead aggregate by listing each bucket's objects.
     const bucketIds = ["stories", "message-attachments", "avatars"];
     const byBucket: Record<string, { files: number; bytes: number }> = {};
     for (const id of bucketIds) {
       let total = 0;
       let count = 0;
-      let offset = 0;
-      const limit = 1000;
-      // recursive walk via list("", { limit, offset }) won't recurse into folders.
-      // Use storage.listBuckets isn't enough; query storage schema via rpc helper.
-      // Fallback: query via SQL using rpc.
-      const { data, error } = await admin.rpc("admin_bucket_stats" as any, { _bucket: id }).maybeSingle?.() ?? { data: null, error: null } as any;
-      if (data && !error) {
-        byBucket[id] = { files: Number((data as any).files) || 0, bytes: Number((data as any).bytes) || 0 };
-        continue;
-      }
-      // If RPC not present, use REST query against storage.objects via PostgREST exposed schema (not available).
-      // As reliable fallback, paginate list for the bucket.
-      // Recursive lister:
       async function walk(prefix: string) {
         const { data: entries, error: e } = await admin.storage.from(id).list(prefix, { limit: 1000 });
         if (e || !entries) return;
         for (const entry of entries) {
           if ((entry as any).id === null || entry.metadata == null) {
-            // folder
             const next = prefix ? `${prefix}/${entry.name}` : entry.name;
             await walk(next);
           } else {
