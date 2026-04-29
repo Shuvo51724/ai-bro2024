@@ -1,5 +1,4 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
-import { createRemoteJWKSet, jwtVerify } from "https://esm.sh/jose@5.9.6";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -10,35 +9,7 @@ const corsHeaders = {
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const JWKS_RAW = Deno.env.get("SUPABASE_JWKS")!;
-
-let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
-let staticJwks: any = null;
-try {
-  staticJwks = JSON.parse(JWKS_RAW);
-} catch {
-  jwks = createRemoteJWKSet(new URL(`${SUPABASE_URL}/auth/v1/.well-known/jwks.json`));
-}
-
-async function verifyJwt(token: string): Promise<string | null> {
-  try {
-    if (staticJwks) {
-      const { importJWK } = await import("https://esm.sh/jose@5.9.6");
-      for (const key of staticJwks.keys || []) {
-        try {
-          const k = await importJWK(key, key.alg || "RS256");
-          const { payload } = await jwtVerify(token, k);
-          return (payload.sub as string) || null;
-        } catch { /* try next */ }
-      }
-      return null;
-    }
-    const { payload } = await jwtVerify(token, jwks!);
-    return (payload.sub as string) || null;
-  } catch {
-    return null;
-  }
-}
+const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -51,8 +22,12 @@ Deno.serve(async (req) => {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
-    const callerId = await verifyJwt(token);
-    if (!callerId) {
+    const userClient = createClient(SUPABASE_URL, ANON_KEY, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+    });
+    const { data: claimsData, error: claimsErr } = await userClient.auth.getClaims(token);
+    const callerId = claimsData?.claims?.sub as string | undefined;
+    if (claimsErr || !callerId) {
       return new Response(JSON.stringify({ error: "Invalid token" }), {
         status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
