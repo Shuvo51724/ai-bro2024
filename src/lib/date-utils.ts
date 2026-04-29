@@ -1,4 +1,4 @@
-import { format } from 'date-fns';
+import { format, formatDistanceToNow } from 'date-fns';
 
 /**
  * Safely format a date value. Returns the fallback string if the value
@@ -14,6 +14,22 @@ export function safeFormat(
   if (isNaN(d.getTime())) return fallback;
   try {
     return format(d, fmt);
+  } catch {
+    return fallback;
+  }
+}
+
+/** Safely call formatDistanceToNow; returns fallback on invalid input. */
+export function safeDistanceToNow(
+  value: string | number | Date | null | undefined,
+  options?: { addSuffix?: boolean },
+  fallback = ''
+): string {
+  if (value === null || value === undefined || value === '') return fallback;
+  const d = value instanceof Date ? value : new Date(value);
+  if (isNaN(d.getTime())) return fallback;
+  try {
+    return formatDistanceToNow(d, options);
   } catch {
     return fallback;
   }
