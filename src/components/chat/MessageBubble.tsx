@@ -8,7 +8,7 @@ import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
-import { useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect } from 'react';
 import ReactionPicker from './ReactionPicker';
 import MessageReactions from './MessageReactions';
 import type { AggregatedReaction } from '@/hooks/useMessageReactions';
@@ -57,6 +57,8 @@ interface MessageBubbleProps {
   mentionedUsernames?: string[];
   reactions?: AggregatedReaction[];
   onToggleReaction?: (emoji: string) => void;
+  /** When true, plays the entry animation. Older bubbles skip it for perf. */
+  animate?: boolean;
 }
 
 /**
@@ -124,7 +126,7 @@ const renderMessageContent = (text: string, mentionedUsernames: string[]) => {
 const MessageBubble = ({
   msg, isMine, isGroup, senderName, replyMessage, seenBy,
   onReply, onUnsend, onDeleteForMe, onScrollToMessage, userId, mentionedUsernames = [],
-  reactions = [], onToggleReaction,
+  reactions = [], onToggleReaction, animate = false,
 }: MessageBubbleProps) => {
   const [imgLightboxOpen, setImgLightboxOpen] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
