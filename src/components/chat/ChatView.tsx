@@ -307,14 +307,28 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       .subscribe();
     typingChannelRef.current = typingChannel;
 
+    // Re-mark visible incoming messages as seen when the user returns to the tab.
+    const remarkOnFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const ids: string[] = [];
+      for (const m of messagesRef.current) {
+        if (m.sender_id !== user.id) ids.push(m.id);
+      }
+      if (ids.length) void markSeen(ids);
+    };
+    window.addEventListener('focus', remarkOnFocus);
+    document.addEventListener('visibilitychange', remarkOnFocus);
+
     return () => {
       cancelled = true;
       supabase.removeChannel(channel);
       supabase.removeChannel(seenChannel);
       supabase.removeChannel(typingChannel);
       typingChannelRef.current = null;
+      window.removeEventListener('focus', remarkOnFocus);
+      document.removeEventListener('visibilitychange', remarkOnFocus);
     };
-  }, [conversationId, user, scrollToBottom]);
+  }, [conversationId, user, scrollToBottom, markSeen]);
 
   // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
   useEffect(() => {
