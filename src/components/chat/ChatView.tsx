@@ -572,6 +572,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       {/* Messages */}
       <ScrollArea className="flex-1 px-2 sm:px-4 py-3 sm:py-4 scrollbar-thin">
         <div className="space-y-3 min-w-0 w-full">
+          {hasMore && (
+            <div className="flex justify-center pb-2">
+              <button
+                onClick={loadOlderMessages}
+                disabled={loadingOlder}
+                className="text-xs text-muted-foreground hover:text-foreground rounded-full px-3 py-1 bg-secondary/50 hover:bg-secondary transition-colors disabled:opacity-50"
+              >
+                {loadingOlder ? 'Loading…' : 'Load older messages'}
+              </button>
+            </div>
+          )}
           <AnimatePresence>
             {visibleMessages.map((msg) => {
               const isMine = msg.sender_id === user?.id;
