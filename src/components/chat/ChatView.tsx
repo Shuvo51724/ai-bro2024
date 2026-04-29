@@ -658,23 +658,106 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const lastSeenMap = useMemo(getLastSeenMessageIds, [messages, seenRecords, user?.id]);
 
+  // Tick re-render every 30s so "recent last_seen" online detection stays fresh
+  // even when no participant row update arrives.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowTick(Date.now()), 30 * 1000);
+    return () => clearInterval(id);
+  }, []);
+
   // Any other participant currently online → drives WhatsApp-style double-check.
-  // Treat a recent (< 60s) last_seen as online too — accounts for the heartbeat
+  // Treat a recent (< 90s) last_seen as online too — accounts for the heartbeat
   // gap so ticks update while the recipient is actively chatting.
   const recipientOnline = useMemo(
     () => {
-      const RECENT_MS = 60 * 1000;
-      const now = Date.now();
+      const RECENT_MS = 90 * 1000;
       return participants.some((p) => {
         if (p.user_id === user?.id) return false;
         if (p.is_online === true) return true;
         if (!p.last_seen) return false;
         const t = Date.parse(p.last_seen);
-        return Number.isFinite(t) && now - t < RECENT_MS;
+        return Number.isFinite(t) && nowTick - t < RECENT_MS;
       });
     },
-    [participants, user?.id],
+    [participants, user?.id, nowTick],
   );
+
+  // Build an "other user has a profile snapshot with active is_online" mirror
+  // for the header so it agrees with the tick logic.
+  const otherUserDisplay = useMemo(() => {
+    if (!otherUser) return otherUser;
+    const RECENT_MS = 90 * 1000;
+    const recent = otherUser.last_seen
+      ? nowTick - Date.parse(otherUser.last_seen) < RECENT_MS
+      : false;
+    if (otherUser.is_online || !recent) return otherUser;
+    return { ...otherUser, is_online: true } as typeof otherUser;
+  }, [otherUser, nowTick]);
+
+  // Inferred-seen fallback: if another participant has sent a message after one
+  // of mine, they have necessarily read it. Use this to back-fill the "seen-by"
+  // list when no message_seen_by row was written (e.g. recipient session never
+  // upserted). Only the latest of my messages strictly older than each other
+  // user's most recent message is treated as seen by them.
+  const inferredLastSeenMap = useMemo(() => {
+    if (!user) return new Map<string, string[]>();
+    // Latest message timestamp per other user.
+    const latestByUser = new Map<string, number>();
+    for (const m of messages) {
+      if (m.sender_id === user.id) continue;
+      const t = Date.parse(m.created_at);
+      if (!Number.isFinite(t)) continue;
+      const prev = latestByUser.get(m.sender_id);
+      if (prev === undefined || t > prev) latestByUser.set(m.sender_id, t);
+    }
+    // For each other user, find my latest message strictly before their latest.
+    const lastInferred = new Map<string, string>(); // otherUserId -> myMsgId
+    for (const [otherId, otherTs] of latestByUser) {
+      let bestId: string | null = null;
+      let bestTs = -Infinity;
+      for (const m of messages) {
+        if (m.sender_id !== user.id) continue;
+        const t = Date.parse(m.created_at);
+        if (!Number.isFinite(t)) continue;
+        if (t < otherTs && t > bestTs) {
+          bestTs = t;
+          bestId = m.id;
+        }
+      }
+      if (bestId) lastInferred.set(otherId, bestId);
+    }
+    // Invert to msgId -> [userId,...]
+    const inverted = new Map<string, string[]>();
+    for (const [uid, msgId] of lastInferred) {
+      const arr = inverted.get(msgId) || [];
+      arr.push(uid);
+      inverted.set(msgId, arr);
+    }
+    return inverted;
+  }, [messages, user?.id]);
+
+  // Merge real seen + inferred seen, keeping only the *latest* per user across both sources.
+  const mergedLastSeenMap = useMemo(() => {
+    const latestPerUser = new Map<string, { msgId: string; ts: number }>();
+    const consider = (msgId: string, userId: string) => {
+      const m = messages.find((mm) => mm.id === msgId);
+      if (!m) return;
+      const ts = Date.parse(m.created_at);
+      if (!Number.isFinite(ts)) return;
+      const prev = latestPerUser.get(userId);
+      if (!prev || ts > prev.ts) latestPerUser.set(userId, { msgId, ts });
+    };
+    for (const [msgId, users] of lastSeenMap) for (const u of users) consider(msgId, u);
+    for (const [msgId, users] of inferredLastSeenMap) for (const u of users) consider(msgId, u);
+    const result = new Map<string, string[]>();
+    for (const [u, { msgId }] of latestPerUser) {
+      const arr = result.get(msgId) || [];
+      arr.push(u);
+      result.set(msgId, arr);
+    }
+    return result;
+  }, [lastSeenMap, inferredLastSeenMap, messages]);
 
   // O(1) reply lookup map.
   const messageById = useMemo(() => {
@@ -700,8 +783,13 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       <ChatHeader
         isGroup={isGroup}
         groupName={groupName}
-        otherUser={otherUser}
-        participants={participants}
+        otherUser={otherUserDisplay}
+        participants={participants.map(p => {
+          if (p.user_id === user?.id || p.is_online) return p;
+          if (!p.last_seen) return p;
+          const recent = nowTick - Date.parse(p.last_seen) < 90 * 1000;
+          return recent ? { ...p, is_online: true } : p;
+        })}
         isTyping={isTyping}
         relationship={relationship ?? 'friend'}
         onBack={onBack}
@@ -745,7 +833,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           {visibleMessages.map((msg, idx) => {
               const isMine = msg.sender_id === user?.id;
               const replyMsg = msg.reply_to ? (messageById.get(msg.reply_to) || null) : null;
-              const seenByUserIds = lastSeenMap.get(msg.id);
+              const seenByUserIds = mergedLastSeenMap.get(msg.id);
               const seenBy = seenByUserIds
                 ? participants.filter(p => seenByUserIds.includes(p.user_id))
                 : undefined;
