@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -18,7 +18,17 @@ const DEFAULTS: NotificationPrefs = {
   muted_conversations: [],
 };
 
-export const useNotificationPreferences = () => {
+interface NotificationPrefsContextValue {
+  prefs: NotificationPrefs;
+  loading: boolean;
+  update: (partial: Partial<NotificationPrefs>) => Promise<void>;
+  toggleMute: (conversationId: string) => Promise<boolean>;
+  isMuted: (conversationId: string) => boolean;
+}
+
+const NotificationPrefsContext = createContext<NotificationPrefsContextValue | null>(null);
+
+const useNotificationPrefsInternal = (): NotificationPrefsContextValue => {
   const { user } = useAuth();
   const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULTS);
   const [loading, setLoading] = useState(true);
@@ -29,25 +39,27 @@ export const useNotificationPreferences = () => {
     let cancelled = false;
 
     const load = async () => {
-      const { data } = await supabase
-        .from('notification_preferences')
-        .select('enabled, mentions_only, sound, desktop, muted_conversations')
-        .eq('user_id', user.id)
-        .maybeSingle();
-      if (cancelled) return;
-      if (data) {
-        setPrefs({
-          enabled: data.enabled,
-          mentions_only: data.mentions_only,
-          sound: data.sound,
-          desktop: data.desktop,
-          muted_conversations: (data.muted_conversations as string[]) || [],
-        });
-      } else {
-        // Row missing — create defaults
-        await supabase.from('notification_preferences').insert({ user_id: user.id });
+      try {
+        const { data } = await supabase
+          .from('notification_preferences')
+          .select('enabled, mentions_only, sound, desktop, muted_conversations')
+          .eq('user_id', user.id)
+          .maybeSingle();
+        if (cancelled) return;
+        if (data) {
+          setPrefs({
+            enabled: data.enabled,
+            mentions_only: data.mentions_only,
+            sound: data.sound,
+            desktop: data.desktop,
+            muted_conversations: (data.muted_conversations as string[]) || [],
+          });
+        } else {
+          await supabase.from('notification_preferences').insert({ user_id: user.id });
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     };
     load();
 
@@ -73,7 +85,7 @@ export const useNotificationPreferences = () => {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [user]);
+  }, [user?.id]);
 
   const update = useCallback(
     async (partial: Partial<NotificationPrefs>) => {
@@ -83,7 +95,7 @@ export const useNotificationPreferences = () => {
         .from('notification_preferences')
         .upsert({ user_id: user.id, ...partial }, { onConflict: 'user_id' });
     },
-    [user],
+    [user?.id],
   );
 
   const toggleMute = useCallback(
@@ -104,4 +116,20 @@ export const useNotificationPreferences = () => {
   );
 
   return { prefs, loading, update, toggleMute, isMuted };
+};
+
+export const NotificationPrefsProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const value = useNotificationPrefsInternal();
+  return React.createElement(NotificationPrefsContext.Provider, { value }, children);
+};
+
+/**
+ * Reads notification preferences from the shared provider so we only
+ * fetch + subscribe once per signed-in user instead of in every consumer.
+ */
+export const useNotificationPreferences = (): NotificationPrefsContextValue => {
+  const ctx = useContext(NotificationPrefsContext);
+  if (ctx) return ctx;
+  // Fallback for legacy mounting — still works, just not shared.
+  return useNotificationPrefsInternal();
 };
