@@ -50,6 +50,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [deletedForMe, setDeletedForMe] = useState<Set<string>>(new Set());
   const [seenRecords, setSeenRecords] = useState<SeenRecord[]>([]);
   const [newMessage, setNewMessage] = useState('');
@@ -100,6 +102,27 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     }
   }, []);
 
+  const loadOlderMessages = useCallback(async () => {
+    if (loadingOlder || !messages.length || !conversationId) return;
+    setLoadingOlder(true);
+    const oldest = messages[0];
+    const { data, error } = await supabase
+      .from('messages')
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
+      .eq('conversation_id', conversationId)
+      .lt('created_at', oldest.created_at)
+      .order('created_at', { ascending: false })
+      .limit(50);
+    setLoadingOlder(false);
+    if (error) {
+      toast({ title: 'Could not load older messages', description: error.message, variant: 'destructive' });
+      return;
+    }
+    const older = ((data || []) as ChatMessage[]).slice().reverse();
+    setMessages((prev) => [...older, ...prev]);
+    setHasMore((data?.length || 0) === 50);
+  }, [loadingOlder, messages, conversationId, toast]);
+
   useEffect(() => {
     if (!user || !conversationId) return;
 
@@ -115,11 +138,13 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           .select('user_id')
           .eq('conversation_id', conversationId)
           .neq('user_id', user.id),
+        // Only load the most recent 50 messages. Older ones load on demand.
         supabase
           .from('messages')
           .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
           .eq('conversation_id', conversationId)
-          .order('created_at', { ascending: true }),
+          .order('created_at', { ascending: false })
+          .limit(50),
         supabase
           .from('message_deletions')
           .select('message_id')
@@ -167,16 +192,18 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         }
       }
 
-      const msgs = msgsRes.data;
-      setMessages((msgs || []) as ChatMessage[]);
+      // We fetched newest-first; reverse to render oldest-first.
+      const msgs = ((msgsRes.data || []) as ChatMessage[]).slice().reverse();
+      setMessages(msgs);
+      setHasMore((msgsRes.data?.length || 0) === 50);
       scrollToBottom();
 
       if (myDelRes.data) {
         setDeletedForMe(new Set(myDelRes.data.map(d => d.message_id)));
       }
 
-      // Load seen records
-      const msgIds = (msgs || []).map(m => m.id);
+      // Load seen records (only for visible messages)
+      const msgIds = msgs.map(m => m.id);
       if (msgIds.length > 0) {
         const { data: seen } = await supabase
           .from('message_seen_by')
@@ -186,18 +213,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       }
 
       // Mark messages as seen
-      const unseenMsgs = (msgs || []).filter(m => m.sender_id !== user.id && m.status !== 'seen');
+      const unseenMsgs = msgs.filter(m => m.sender_id !== user.id && m.status !== 'seen');
       if (unseenMsgs.length > 0) {
         const seenInserts = unseenMsgs.map(m => ({ message_id: m.id, user_id: user.id }));
-        await Promise.all([
-          supabase
-            .from('messages')
-            .update({ status: 'seen' })
-            .eq('conversation_id', conversationId)
-            .neq('sender_id', user.id)
-            .neq('status', 'seen'),
-          supabase.from('message_seen_by').upsert(seenInserts, { onConflict: 'message_id,user_id' }),
-        ]);
+        // Fire-and-forget: don't block opening the chat on these writes.
+        void supabase
+          .from('messages')
+          .update({ status: 'seen' })
+          .eq('conversation_id', conversationId)
+          .neq('sender_id', user.id)
+          .neq('status', 'seen');
+        void supabase.from('message_seen_by').upsert(seenInserts, { onConflict: 'message_id,user_id' });
       }
     };
 
@@ -213,7 +239,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         filter: `conversation_id=eq.${conversationId}`,
       }, (payload) => {
         const msg = payload.new as ChatMessage;
-        setMessages(prev => [...prev, msg]);
+        setMessages(prev => {
+          // Dedup: if our optimistic insert (or prior realtime) already added it, skip.
+          if (prev.some(m => m.id === msg.id)) return prev;
+          return [...prev, msg];
+        });
         scrollToBottom();
         if (msg.sender_id !== user.id) {
           supabase.from('messages').update({ status: 'seen' }).eq('id', msg.id);
@@ -302,19 +332,58 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   ) => {
     if (!user || (!content.trim() && type === 'text')) return;
 
-    await supabase.from('messages').insert({
-      conversation_id: conversationId,
-      sender_id: user.id,
-      content: type === 'text' ? content.trim() : content,
-      message_type: type as any,
-      file_url: fileUrl,
-      file_name: fileName,
-      reply_to: replyTo?.id || null,
-    });
+    const trimmed = type === 'text' ? content.trim() : content;
+    const replyId = replyTo?.id || null;
 
-    await supabase.from('conversations').update({ updated_at: new Date().toISOString() }).eq('id', conversationId);
+    // Clear UI immediately for responsiveness.
     setNewMessage('');
     setReplyTo(null);
+
+    // Optimistic append so the bubble appears instantly.
+    const tempId = `tmp-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
+    const optimistic: ChatMessage = {
+      id: tempId,
+      content: trimmed,
+      sender_id: user.id,
+      created_at: new Date().toISOString(),
+      message_type: type as any,
+      file_url: fileUrl ?? null,
+      file_name: fileName ?? null,
+      status: 'sent' as any,
+      reply_to: replyId,
+      is_deleted: false,
+    } as ChatMessage;
+    setMessages((prev) => [...prev, optimistic]);
+    scrollToBottom();
+
+    const { data, error } = await supabase
+      .from('messages')
+      .insert({
+        conversation_id: conversationId,
+        sender_id: user.id,
+        content: trimmed,
+        message_type: type as any,
+        file_url: fileUrl,
+        file_name: fileName,
+        reply_to: replyId,
+      })
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
+      .single();
+
+    if (error) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      toast({ title: 'Could not send message', description: error.message, variant: 'destructive' });
+      return;
+    }
+
+    // Replace temp with the real row (realtime INSERT also dedupes via id).
+    if (data) {
+      setMessages((prev) => {
+        const withoutTemp = prev.filter((m) => m.id !== tempId);
+        if (withoutTemp.some((m) => m.id === data.id)) return withoutTemp;
+        return [...withoutTemp, data as ChatMessage];
+      });
+    }
   };
 
   const handleSendVoice = async (blob: Blob, durationMs: number) => {
@@ -503,6 +572,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       {/* Messages */}
       <ScrollArea className="flex-1 px-2 sm:px-4 py-3 sm:py-4 scrollbar-thin">
         <div className="space-y-3 min-w-0 w-full">
+          {hasMore && (
+            <div className="flex justify-center pb-2">
+              <button
+                onClick={loadOlderMessages}
+                disabled={loadingOlder}
+                className="text-xs text-muted-foreground hover:text-foreground rounded-full px-3 py-1 bg-secondary/50 hover:bg-secondary transition-colors disabled:opacity-50"
+              >
+                {loadingOlder ? 'Loading…' : 'Load older messages'}
+              </button>
+            </div>
+          )}
           <AnimatePresence>
             {visibleMessages.map((msg) => {
               const isMine = msg.sender_id === user?.id;

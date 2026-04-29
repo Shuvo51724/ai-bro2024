@@ -1,86 +1,56 @@
-# Fix slowness + add scheduled cleanup
+## Why it's still slow
 
-Two things in one pass:
-1. **Urgent:** the chat is slow because the reactions query is broken on every chat open and several hot tables are missing foreign keys (so PostgREST joins and RLS subqueries are unindexed).
-2. **Requested:** admin-controlled automatic daily/weekly cleanup with a visible log.
+Database is healthy and indexed. The bottleneck is in the React code — three concrete issues:
 
-## 1. Why the chat is slow (root cause)
+### 1. ChatView loads the entire conversation history every time
+`ChatView.tsx` runs `select('...').eq('conversation_id', X).order('created_at', { ascending: true })` with **no limit**. Your only conversation already has ~930 messages. Every time you click a chat, the client downloads all 930 rows, then immediately fires another query loading every `message_seen_by` row for those 930 ids, then `useMessageReactions` fetches every reaction for those messages. That's the multi-second delay before the chat opens.
 
-Console shows on every chat open:
-```
-Could not find a relationship between 'message_reactions' and 'messages' in the schema cache
-```
-`useMessageReactions` runs:
+### 2. ConversationList loads every message in every conversation, on every refresh
 ```ts
-.from('message_reactions').select('id, ..., messages!inner(conversation_id)')
+supabase.from('messages').select('id, content, created_at, sender_id, conversation_id').in('conversation_id', convIds)
 ```
-There is **no foreign key** from `message_reactions.message_id` → `messages.id`, so PostgREST rejects the join. Reactions never load, the hook sits in an error state, and React keeps re-rendering. Same missing-FK situation exists on `message_seen_by`, `message_deletions`, `messages.conversation_id`, `messages.sender_id`, `conversation_participants.*`, etc. Without FKs, RLS policies that do `EXISTS (SELECT 1 FROM messages m WHERE m.id = ...)` also hit unindexed paths on inserts.
+No limit. To compute "last message" it pulls the entire history of all your conversations (again ~930 rows). Worse: it subscribes to a global `messages` INSERT channel, and **every new message anywhere triggers a full refetch** (debounced 400ms but still pulls everything). When you send "hi", the list refetches all 930 rows.
 
-### Fix
-- Add the missing **foreign keys** (and matching indexes where absent):
-  - `message_reactions.message_id` → `messages(id) ON DELETE CASCADE`
-  - `message_seen_by.message_id` → `messages(id) ON DELETE CASCADE`
-  - `message_deletions.message_id` → `messages(id) ON DELETE CASCADE`
-  - `messages.conversation_id` → `conversations(id) ON DELETE CASCADE`
-  - `messages.reply_to` → `messages(id) ON DELETE SET NULL`
-  - `conversation_participants.conversation_id` → `conversations(id) ON DELETE CASCADE`
-  - `story_views.story_id` → `stories(id) ON DELETE CASCADE`
-- Add composite index `idx_messages_conv_created (conversation_id, created_at DESC)` to speed up the per-conversation message list and the "last message" query in `ConversationList`.
-- Reload PostgREST schema cache (`NOTIFY pgrst, 'reload schema'`).
+### 3. Sending a message is two sequential round-trips that block the UI
+```ts
+await supabase.from('messages').insert(...);
+await supabase.from('conversations').update({ updated_at: ... }).eq('id', ...);
+setNewMessage('');  // input only clears after BOTH finish
+```
+The input stays full and the send button stays "pending" until both requests complete. The `conversations.update` is unnecessary for ordering (we already sort by last message's `created_at`).
 
-After this, the reactions hook stops erroring and chat open / send latency drops.
+## Fix
 
-## 2. Scheduled cleanup (admin-controlled) with logs
+### ChatView (`src/components/chat/ChatView.tsx`)
+- Load only the **last 50 messages**: `.order('created_at', { ascending: false }).limit(50)` then reverse client-side. Add a "Load older" button at the top that fetches the next 50 using a `created_at < oldestLoaded` cursor.
+- Only fetch `message_seen_by` for the loaded message ids (already does, but now it's 50 not 930).
+- In `sendMessage`: clear the input **immediately** (optimistic), drop the `conversations.update` call, and don't `await` the insert before clearing — fire-and-forget with error toast on failure. Optimistically append the message to local state with a temp id; the realtime INSERT will reconcile.
 
-### New table `cleanup_runs`
-Stores every run (manual or scheduled) so the admin can see history.
-- `id uuid pk`, `started_at timestamptz`, `finished_at timestamptz`
-- `trigger text` ('manual' | 'scheduled')
-- `status text` ('success' | 'error')
-- `orphan_files_deleted int`, `expired_stories_deleted int`
-- `error text null`
-- RLS: only admins can SELECT; service role inserts.
+### useMessageReactions (`src/hooks/useMessageReactions.ts`)
+- Stop fetching every reaction in the conversation. Take a `messageIds: string[]` argument and query `.in('message_id', messageIds)` — the same set the chat actually rendered. Refetch when the visible message set changes.
 
-### New table `cleanup_settings` (single row)
-- `id int pk default 1 check (id=1)`
-- `enabled boolean default false`
-- `frequency text check in ('daily','weekly') default 'daily'`
-- `updated_at`, `updated_by uuid`
-- RLS: admins SELECT/UPDATE.
+### ConversationList (`src/components/chat/ConversationList.tsx`)
+- Replace the "load all messages" query with a single RPC or a per-conversation last-message lookup using the existing `idx_messages_conv_created` index. Concretely: create a SQL view `conversation_last_message` that returns one row per conversation (the latest message), and select from it with `.in('conversation_id', convIds)`. This drops the payload from ~930 rows to N (number of conversations).
+- The realtime listener already debounces; after the view is in place the refetch is cheap. Keep it.
 
-### Edge function changes
-Update existing `cleanup-storage` to:
-- Insert a `cleanup_runs` row at start, update on finish with counts/error.
-- Accept an optional `{ trigger: 'scheduled' | 'manual' }` body for logging.
+### Database (one small migration)
+```sql
+CREATE OR REPLACE VIEW public.conversation_last_message AS
+SELECT DISTINCT ON (conversation_id)
+  conversation_id, id, content, created_at, sender_id, message_type
+FROM public.messages
+ORDER BY conversation_id, created_at DESC;
+```
+RLS on the underlying `messages` table already gates this view per user, so no extra policy needed.
 
-### Cron jobs (pg_cron + pg_net, both already enabled)
-Create two cron schedules but **gate execution inside SQL** by reading `cleanup_settings`:
-- `cleanup-daily` at `0 3 * * *` — runs only if `enabled = true AND frequency='daily'`.
-- `cleanup-weekly` at `0 3 * * 0` — runs only if `enabled = true AND frequency='weekly'`.
+Also drop the redundant duplicate index `idx_messages_conversation_id` (same definition as `idx_messages_conv_created`) to save write overhead.
 
-Each job calls the edge function via `net.http_post` with the service role key (inserted via Supabase insert tool, not migration, since it contains project-specific secrets).
+## Expected outcome
+- Opening a chat: ~50 message rows + ~50 seen rows + ~1 reaction row. Should feel instant.
+- Sending a message: input clears in <50ms, no waiting on a second update query.
+- Conversation list refresh on new message: a few rows from a view, not the full history.
 
-### Admin UI (Admin → Storage tab)
-Add a new card "Scheduled Cleanup":
-- Toggle: Enabled / Disabled
-- Radio: Daily / Weekly (3:00 AM UTC)
-- "Run now" button (calls the existing manual cleanup, which now also logs)
-- **Cleanup History** table: last 20 runs (when, trigger, files deleted, stories deleted, status, error if any). Auto-refreshes after a manual run.
+## Out of scope
+- No UI redesign, no notification changes, no admin/cleanup changes.
 
-## Technical details
-
-**Files to add/edit**
-- Migration: add FKs, composite index, `cleanup_runs`, `cleanup_settings` + RLS, schema reload.
-- Insert (not migration): two `cron.schedule` calls with the function URL + service role key.
-- `supabase/functions/cleanup-storage/index.ts` — wrap work in run-logging + accept `trigger` param.
-- `src/components/admin/StorageManager.tsx` — add Scheduled Cleanup card + history table; reuse existing manual "Clear Cache".
-
-**Safety**
-- Cron jobs are no-ops when `enabled=false`, so creating them is safe immediately.
-- All FKs use `ON DELETE CASCADE` only where it matches existing app behavior (deleting a message removes its reactions/seen/deletion rows).
-
-**Out of scope**
-- Not changing the chat UI itself; the slowness fix is purely DB-level.
-- Not changing notification logic.
-
-After approval I'll run the migration, deploy the function, schedule the cron jobs, and update the admin UI.
+After approval I'll write the migration, update the three files, and verify the dev-server log is clean.
