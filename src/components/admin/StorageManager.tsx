@@ -25,7 +25,14 @@ import {
   RefreshCw,
   AlertTriangle,
   Eraser,
+  Clock,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
+import { formatDistanceToNow } from "date-fns";
 
 interface Stats {
   buckets: Record<string, { files: number; bytes: number }>;
@@ -34,6 +41,23 @@ interface Stats {
   percentUsed: number;
   messagesByType: Record<string, number>;
   storyCount: number;
+}
+
+interface CleanupRun {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  trigger: "manual" | "scheduled";
+  status: "running" | "success" | "error";
+  expired_stories_deleted: number;
+  story_orphans_deleted: number;
+  attachment_orphans_deleted: number;
+  error: string | null;
+}
+
+interface CleanupSettings {
+  enabled: boolean;
+  frequency: "daily" | "weekly";
 }
 
 type Category =
