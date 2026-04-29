@@ -55,6 +55,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [deletedForMe, setDeletedForMe] = useState<Set<string>>(new Set());
   const [seenRecords, setSeenRecords] = useState<SeenRecord[]>([]);
+  // Keep a ref of all known message IDs in this conversation so listeners can
+  // re-mark them as seen on focus / visibilitychange without stale closures.
+  const knownMessageIdsRef = useRef<Set<string>>(new Set());
+  const seenAuthWarnedRef = useRef(false);
   const [newMessage, setNewMessage] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
   const [showMentions, setShowMentions] = useState(false);
