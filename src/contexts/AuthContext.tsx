@@ -85,8 +85,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
 
     // Then check existing session
-    supabase.auth.getSession().then(async ({ data: { session } }) => {
+    supabase.auth.getSession().then(async ({ data: { session }, error }) => {
       if (!mounted) return;
+      if (error) {
+        const code = (error as any)?.code || '';
+        if (code === 'refresh_token_not_found' || /refresh token/i.test(error.message || '')) {
+          // Stale token in localStorage — clear it so the app stops trying to
+          // use a uid the server will reject (which silently breaks RLS writes
+          // like read-receipts).
+          try { await supabase.auth.signOut(); } catch { /* ignore */ }
+        }
+      }
       setSession(session);
       const nextUser = session?.user ?? null;
       setUser(nextUser);
@@ -98,6 +107,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } finally {
         if (mounted) setIsLoading(false);
       }
+    }).catch(() => {
+      if (mounted) setIsLoading(false);
     });
 
     return () => {
