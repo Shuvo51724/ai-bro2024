@@ -452,15 +452,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     }
   };
 
-  const handleUnsend = async (msgId: string) => {
+  const handleUnsend = useCallback(async (msgId: string) => {
     await supabase.from('messages').update({ is_deleted: true, content: null, file_url: null, file_name: null }).eq('id', msgId);
-  };
+  }, []);
 
-  const handleDeleteForMe = async (msgId: string) => {
+  const handleDeleteForMe = useCallback(async (msgId: string) => {
     if (!user) return;
     await supabase.from('message_deletions').insert({ message_id: msgId, user_id: user.id });
     setDeletedForMe(prev => new Set(prev).add(msgId));
-  };
+  }, [user]);
+
+  const handleReply = useCallback((m: ChatMessage) => setReplyTo(m), []);
 
   const updateRelationship = async (newRel: RelationshipType) => {
     if (!user || !otherUser) return;
