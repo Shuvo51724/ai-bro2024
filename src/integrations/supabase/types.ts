@@ -190,6 +190,13 @@ export type Database = {
             foreignKeyName: "message_deletions_message_id_fkey"
             columns: ["message_id"]
             isOneToOne: false
+            referencedRelation: "conversation_last_message"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_deletions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
             referencedRelation: "messages"
             referencedColumns: ["id"]
           },
@@ -222,6 +229,13 @@ export type Database = {
             foreignKeyName: "message_reactions_message_id_fkey"
             columns: ["message_id"]
             isOneToOne: false
+            referencedRelation: "conversation_last_message"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_reactions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
             referencedRelation: "messages"
             referencedColumns: ["id"]
           },
@@ -247,6 +261,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "message_seen_by_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "conversation_last_message"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "message_seen_by_message_id_fkey"
             columns: ["message_id"]
@@ -308,6 +329,13 @@ export type Database = {
             columns: ["conversation_id"]
             isOneToOne: false
             referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "messages_reply_to_fkey"
+            columns: ["reply_to"]
+            isOneToOne: false
+            referencedRelation: "conversation_last_message"
             referencedColumns: ["id"]
           },
           {
@@ -482,7 +510,25 @@ export type Database = {
       }
     }
     Views: {
-      [_ in never]: never
+      conversation_last_message: {
+        Row: {
+          content: string | null
+          conversation_id: string | null
+          created_at: string | null
+          id: string | null
+          message_type: Database["public"]["Enums"]["message_type"] | null
+          sender_id: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "messages_conversation_id_fkey"
+            columns: ["conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Functions: {
       generate_unique_id: { Args: never; Returns: string }
