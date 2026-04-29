@@ -18,6 +18,23 @@ Deno.serve(async (req) => {
     attachmentOrphans: 0,
   };
 
+  // Optional body: { trigger: 'manual' | 'scheduled' }
+  let trigger: "manual" | "scheduled" = "manual";
+  try {
+    if (req.method === "POST") {
+      const body = await req.json().catch(() => ({}));
+      if (body?.trigger === "scheduled") trigger = "scheduled";
+    }
+  } catch { /* ignore */ }
+
+  // Create a run row so we can log this attempt
+  const { data: runRow } = await admin
+    .from("cleanup_runs")
+    .insert({ trigger, status: "running" })
+    .select("id")
+    .single();
+  const runId = runRow?.id as string | undefined;
+
   try {
     // 1. Delete expired story rows + their files
     const { data: expired } = await admin
@@ -57,9 +74,29 @@ Deno.serve(async (req) => {
     }
     result.attachmentOrphans = await pruneBucket(admin, "message-attachments", attUrls);
 
+    if (runId) {
+      await admin.from("cleanup_runs").update({
+        status: "success",
+        finished_at: new Date().toISOString(),
+        expired_stories_deleted: result.expiredStories,
+        story_orphans_deleted: result.storyOrphans,
+        attachment_orphans_deleted: result.attachmentOrphans,
+      }).eq("id", runId);
+    }
     return json({ ok: true, ...result });
   } catch (err) {
-    return json({ error: (err as Error).message, ...result }, 500);
+    const message = (err as Error).message;
+    if (runId) {
+      await admin.from("cleanup_runs").update({
+        status: "error",
+        finished_at: new Date().toISOString(),
+        error: message,
+        expired_stories_deleted: result.expiredStories,
+        story_orphans_deleted: result.storyOrphans,
+        attachment_orphans_deleted: result.attachmentOrphans,
+      }).eq("id", runId);
+    }
+    return json({ error: message, ...result }, 500);
   }
 });
 
