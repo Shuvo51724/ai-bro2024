@@ -30,37 +30,48 @@ export function useMessageReactions(conversationId: string | null | undefined) {
   const [rows, setRows] = useState<ReactionRow[]>([]);
   const knownMessageIds = useRef<Set<string>>(new Set());
 
-  // Allow ChatView to keep the known-message-id set in sync as messages stream in.
+  const [trackedIds, setTrackedIds] = useState<string[]>([]);
+
+  // ChatView calls this with the currently-rendered message ids. We refetch
+  // reactions for exactly that set instead of the entire conversation history.
   const trackMessageIds = useCallback((ids: string[]) => {
     const set = knownMessageIds.current;
-    for (const id of ids) set.add(id);
+    let changed = false;
+    for (const id of ids) {
+      if (!set.has(id)) { set.add(id); changed = true; }
+    }
+    if (changed) setTrackedIds(Array.from(set));
   }, []);
 
-  // Initial fetch + realtime subscription.
+  // Reset known set when switching conversations.
   useEffect(() => {
-    if (!conversationId) return;
-    let cancelled = false;
+    knownMessageIds.current = new Set();
+    setTrackedIds([]);
+    setRows([]);
+  }, [conversationId]);
 
+  // Fetch reactions for the tracked message ids only.
+  useEffect(() => {
+    if (!conversationId || trackedIds.length === 0) return;
+    let cancelled = false;
     (async () => {
-      // Inner-join filter on messages.conversation_id keeps payload tight.
       const { data, error } = await supabase
         .from('message_reactions')
-        .select('id, message_id, user_id, emoji, messages!inner(conversation_id)')
-        .eq('messages.conversation_id', conversationId);
+        .select('id, message_id, user_id, emoji')
+        .in('message_id', trackedIds);
       if (cancelled) return;
       if (error) {
         console.error('[reactions] fetch failed', error);
         return;
       }
-      const clean: ReactionRow[] = (data || []).map((r: any) => ({
-        id: r.id,
-        message_id: r.message_id,
-        user_id: r.user_id,
-        emoji: r.emoji,
-      }));
-      for (const r of clean) knownMessageIds.current.add(r.message_id);
-      setRows(clean);
+      setRows(data || []);
     })();
+    return () => { cancelled = true; };
+  }, [conversationId, trackedIds]);
+
+  // Realtime subscription stays scoped to the conversation channel name.
+  useEffect(() => {
+    if (!conversationId) return;
 
     const channel = supabase
       .channel(`reactions-${conversationId}`)
@@ -91,7 +102,6 @@ export function useMessageReactions(conversationId: string | null | undefined) {
       .subscribe();
 
     return () => {
-      cancelled = true;
       supabase.removeChannel(channel);
     };
   }, [conversationId]);
