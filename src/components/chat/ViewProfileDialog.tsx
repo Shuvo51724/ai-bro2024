@@ -3,7 +3,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Copy, Check } from 'lucide-react';
 import { useState } from 'react';
-import { format } from 'date-fns';
+import { safeFormat } from '@/lib/date-utils';
 import type { Tables } from '@/integrations/supabase/types';
 
 type Profile = Tables<'profiles'>;
@@ -57,7 +57,7 @@ const ViewProfileDialog = ({ open, onOpenChange, profile }: ViewProfileDialogPro
           </div>
 
           <Badge variant={profile.is_online ? 'default' : 'secondary'} className="text-xs">
-            {profile.is_online ? 'Online' : profile.last_seen ? `Last seen ${format(new Date(profile.last_seen), 'MMM d, HH:mm')}` : 'Offline'}
+            {profile.is_online ? 'Online' : profile.last_seen ? `Last seen ${safeFormat(profile.last_seen, 'MMM d, HH:mm')}` : 'Offline'}
           </Badge>
 
           {profile.status && (
@@ -75,7 +75,7 @@ const ViewProfileDialog = ({ open, onOpenChange, profile }: ViewProfileDialogPro
           )}
 
           <p className="text-xs text-muted-foreground">
-            Joined {format(new Date(profile.created_at), 'MMM d, yyyy')}
+            Joined {safeFormat(profile.created_at, 'MMM d, yyyy')}
           </p>
         </div>
       </DialogContent>
