@@ -111,11 +111,11 @@ const MediaRenderer = ({ text }: MediaRendererProps) => {
         </div>
       );
     }
-    return <LinkCard embed={candidate.embed} />;
+    return <div className="w-full"><LinkCard embed={candidate.embed} /></div>;
   }
 
   // Fallback: any sanitized URL → minimal link card
-  return <LinkCard genericUrl={candidate.url} />;
+  return <div className="w-full"><LinkCard genericUrl={candidate.url} /></div>;
 };
 
 export default MediaRenderer;
