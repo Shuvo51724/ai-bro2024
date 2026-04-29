@@ -51,6 +51,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [bootstrapping, setBootstrapping] = useState(true);
+  const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [deletedForMe, setDeletedForMe] = useState<Set<string>>(new Set());
   const [seenRecords, setSeenRecords] = useState<SeenRecord[]>([]);
   const [newMessage, setNewMessage] = useState('');
@@ -124,105 +126,75 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   useEffect(() => {
     if (!user || !conversationId) return;
+    let cancelled = false;
+    setBootstrapping(true);
+    setBootstrapError(null);
 
     const fetchData = async () => {
-      const [convoRes, partsRes, msgsRes, myDelRes] = await Promise.all([
-        supabase
-          .from('conversations')
-          .select('type, name, avatar_url')
-          .eq('id', conversationId)
-          .single(),
-        supabase
-          .from('conversation_participants')
-          .select('user_id')
-          .eq('conversation_id', conversationId)
-          .neq('user_id', user.id),
-        // Only load the most recent 50 messages. Older ones load on demand.
-        supabase
-          .from('messages')
-          .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
-          .eq('conversation_id', conversationId)
-          .order('created_at', { ascending: false })
-          .limit(50),
-        supabase
-          .from('message_deletions')
-          .select('message_id')
-          .eq('user_id', user.id),
-      ]);
+      // Optimistic local-storage relationship hint (no flash to "Friend").
+      try {
+        // Only meaningful for direct chats; harmless otherwise.
+        const hintKeyPrefix = `rel:${user.id}:`;
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (!k || !k.startsWith(hintKeyPrefix)) continue;
+          // We can't yet know the partner id, so skip — set after bootstrap.
+        }
+      } catch {}
 
-      const convo = convoRes.data;
-      const convIsGroup = convo?.type === 'group';
+      const { data, error } = await supabase.rpc('get_chat_bootstrap' as any, {
+        _conversation_id: conversationId,
+      });
+      if (cancelled) return;
+      if (error || !data) {
+        setBootstrapError(error?.message || 'Could not load this chat');
+        setBootstrapping(false);
+        return;
+      }
+      const payload = data as any;
+      const convo = payload.conversation || {};
+      const convIsGroup = convo.type === 'group';
       setIsGroup(convIsGroup);
-      setGroupName(convo?.name || 'Group Chat');
-      const parts = partsRes.data;
+      setGroupName(convo.name || 'Group Chat');
 
-      if (parts?.length) {
-        const ids = parts.map(p => p.user_id);
-        // Immediate localStorage hint for relationship to avoid "flash to Friend".
-        if (!convIsGroup && ids.length === 1) {
-          try {
-            const hint = localStorage.getItem(`rel:${user.id}:${ids[0]}`);
-            if (isValidRelationship(hint)) setRelationship(hint);
-          } catch {}
-        }
-        const [profilesRes, contactRes] = await Promise.all([
-          supabase.from('profiles').select('*').in('user_id', ids),
-          !convIsGroup && ids.length === 1
-            ? supabase
-                .from('contacts')
-                .select('relationship')
-                .eq('user_id', user.id)
-                .eq('contact_id', ids[0])
-                .maybeSingle()
-            : Promise.resolve({ data: null } as any),
-        ]);
-        const profiles = profilesRes.data;
-
-        if (profiles) {
-          setParticipants(profiles);
-          if (!convIsGroup && profiles.length === 1) {
-            setOtherUser(profiles[0]);
-            if (contactRes.data?.relationship) {
-              const rel = contactRes.data.relationship as RelationshipType;
-              setRelationship(rel);
-              try { localStorage.setItem(`rel:${user.id}:${ids[0]}`, rel); } catch {}
-            }
-          }
+      const parts = (payload.participants || []) as ParticipantProfile[];
+      setParticipants(parts);
+      if (!convIsGroup && parts.length === 1) {
+        setOtherUser(parts[0] as unknown as Tables<'profiles'>);
+        const partnerId = parts[0].user_id;
+        try {
+          const hint = localStorage.getItem(`rel:${user.id}:${partnerId}`);
+          if (isValidRelationship(hint)) setRelationship(hint);
+        } catch {}
+        const rel = payload.relationship as string | null;
+        if (rel && isValidRelationship(rel)) {
+          setRelationship(rel);
+          try { localStorage.setItem(`rel:${user.id}:${partnerId}`, rel); } catch {}
         }
       }
 
-      // We fetched newest-first; reverse to render oldest-first.
-      const msgs = ((msgsRes.data || []) as ChatMessage[]).slice().reverse();
+      const msgs = ((payload.messages || []) as ChatMessage[]);
       setMessages(msgs);
-      setHasMore((msgsRes.data?.length || 0) === 50);
-      scrollToBottom();
+      setHasMore(!!payload.has_more);
 
-      if (myDelRes.data) {
-        setDeletedForMe(new Set(myDelRes.data.map(d => d.message_id)));
-      }
+      const deleted = (payload.deleted_for_me || []) as string[];
+      setDeletedForMe(new Set(deleted));
 
-      // Load seen records (only for visible messages)
-      const msgIds = msgs.map(m => m.id);
-      if (msgIds.length > 0) {
-        const { data: seen } = await supabase
-          .from('message_seen_by')
-          .select('message_id, user_id')
-          .in('message_id', msgIds);
-        setSeenRecords(seen || []);
-      }
+      const seen = (payload.seen_records || []) as SeenRecord[];
+      setSeenRecords(seen);
 
-      // Mark messages as seen
-      const unseenMsgs = msgs.filter(m => m.sender_id !== user.id && m.status !== 'seen');
-      if (unseenMsgs.length > 0) {
-        const seenInserts = unseenMsgs.map(m => ({ message_id: m.id, user_id: user.id }));
-        // Fire-and-forget: don't block opening the chat on these writes.
+      setBootstrapping(false);
+      // Flush UI before scrolling so layout is final.
+      requestAnimationFrame(() => scrollToBottom(false));
+
+      // Mark unseen incoming messages as seen, fire-and-forget.
+      const unseenInserts = msgs
+        .filter((m) => m.sender_id !== user.id)
+        .map((m) => ({ message_id: m.id, user_id: user.id }));
+      if (unseenInserts.length) {
         void supabase
-          .from('messages')
-          .update({ status: 'seen' })
-          .eq('conversation_id', conversationId)
-          .neq('sender_id', user.id)
-          .neq('status', 'seen');
-        void supabase.from('message_seen_by').upsert(seenInserts, { onConflict: 'message_id,user_id' });
+          .from('message_seen_by')
+          .upsert(unseenInserts, { onConflict: 'message_id,user_id', ignoreDuplicates: true });
       }
     };
 
@@ -296,6 +268,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     typingChannelRef.current = typingChannel;
 
     return () => {
+      cancelled = true;
       supabase.removeChannel(channel);
       supabase.removeChannel(seenChannel);
       supabase.removeChannel(typingChannel);
