@@ -14,7 +14,7 @@ import { Users, MessageCircle, Activity, Shield, ArrowLeft, Ban, Eye, Search, Us
 import { Link } from 'react-router-dom';
 import { useToast } from '@/hooks/use-toast';
 import type { Tables } from '@/integrations/supabase/types';
-import { format } from 'date-fns';
+import { safeFormat } from '@/lib/date-utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import StorageManager from '@/components/admin/StorageManager';
 import AdminPasswordGate from '@/components/admin/AdminPasswordGate';
@@ -280,12 +280,12 @@ const Admin = () => {
                 </div>
                 <div className="rounded-lg bg-secondary/30 p-3">
                   <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Joined</p>
-                  <p className="text-sm text-foreground mt-0.5">{format(new Date(selectedUser.created_at), 'MMM d, yyyy')}</p>
+                  <p className="text-sm text-foreground mt-0.5">{safeFormat(selectedUser.created_at, 'MMM d, yyyy')}</p>
                 </div>
                 <div className="rounded-lg bg-secondary/30 p-3">
                   <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Last Seen</p>
                   <p className="text-sm text-foreground mt-0.5">
-                    {selectedUser.last_seen ? format(new Date(selectedUser.last_seen), 'MMM d, HH:mm') : 'Never'}
+                    {selectedUser.last_seen ? safeFormat(selectedUser.last_seen, 'MMM d, HH:mm') : 'Never'}
                   </p>
                 </div>
               </div>

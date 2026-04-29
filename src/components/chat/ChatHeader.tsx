@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ArrowLeft, Users, User, Settings2, Bell, BellOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { format } from 'date-fns';
+import { safeFormat } from '@/lib/date-utils';
 import { relationshipThemeClass, relationshipLabels } from '@/lib/relationship-themes';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useNotificationPreferences } from '@/hooks/useNotificationPreferences';
@@ -99,7 +99,7 @@ const ChatHeader = ({
           <div className="flex-1 min-w-0 cursor-pointer" onClick={() => onViewProfile(otherUser)}>
             <p className="font-medium text-sm text-foreground truncate">{otherUser?.username}</p>
             <p className="text-xs text-muted-foreground truncate">
-              {isTyping ? typingIndicator : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? `Last seen ${format(new Date(otherUser.last_seen), 'HH:mm')}` : 'Offline'}
+              {isTyping ? typingIndicator : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? (safeFormat(otherUser.last_seen, 'HH:mm') ? `Last seen ${safeFormat(otherUser.last_seen, 'HH:mm')}` : 'Offline') : 'Offline'}
             </p>
           </div>
 

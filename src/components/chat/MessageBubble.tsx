@@ -1,6 +1,6 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
-import { format } from 'date-fns';
+import { safeFormat } from '@/lib/date-utils';
 import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -226,7 +226,7 @@ const MessageBubble = ({
             This message was removed
           </p>
           <span className="text-[10px] opacity-70 block text-right mt-1">
-            {format(new Date(msg.created_at), 'HH:mm')}
+            {safeFormat(msg.created_at, 'HH:mm')}
           </span>
         </div>
       </Wrapper>
@@ -401,7 +401,7 @@ const MessageBubble = ({
               {isImageOnly && (
                 <div className="pointer-events-none absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-white">
                   <span className="text-[10px] leading-none">
-                    {format(new Date(msg.created_at), 'HH:mm')}
+                    {safeFormat(msg.created_at, 'HH:mm')}
                   </span>
                   <span className="[&_svg]:!text-white">{renderStatus()}</span>
                 </div>
@@ -566,7 +566,7 @@ const MessageBubble = ({
           {!isMediaOnly && (
             <div className={cn('flex items-center gap-1 mt-1', isMine ? 'justify-end' : 'justify-start')}>
               <span className="text-[10px] opacity-70">
-                {format(new Date(msg.created_at), 'HH:mm')}
+                {safeFormat(msg.created_at, 'HH:mm')}
               </span>
               {renderStatus()}
             </div>

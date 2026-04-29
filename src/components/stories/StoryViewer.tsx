@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { X, ChevronLeft, ChevronRight, Eye, Play, Pause, Trash2 } from 'lucide-react';
-import { format } from 'date-fns';
+import { safeFormat } from '@/lib/date-utils';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Tables } from '@/integrations/supabase/types';
 import LazyImage from '@/components/ui/LazyImage';
@@ -178,7 +178,7 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
             <div>
               <p className="text-sm font-medium text-foreground">{group.username}</p>
               <p className="text-[10px] text-muted-foreground">
-                {format(new Date(story.created_at), 'HH:mm')}
+                {safeFormat(story.created_at, 'HH:mm')}
               </p>
             </div>
           </div>
