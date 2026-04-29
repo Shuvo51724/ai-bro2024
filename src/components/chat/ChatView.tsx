@@ -350,7 +350,41 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     };
   }, [conversationId, user, scrollToBottom, markSeen]);
 
-  // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
+  // Realtime: keep recipient online status fresh so WhatsApp-style ticks update live.
+  useEffect(() => {
+    if (!user) return;
+    const otherIds = participants
+      .map((p) => p.user_id)
+      .filter((id) => id !== user.id);
+    if (!otherIds.length) return;
+
+    const channel = supabase
+      .channel(`presence-${conversationId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles' },
+        (payload) => {
+          const row = payload.new as { user_id: string; is_online: boolean | null; last_seen: string | null };
+          if (!otherIds.includes(row.user_id)) return;
+          setParticipants((prev) =>
+            prev.map((p) =>
+              p.user_id === row.user_id
+                ? { ...p, is_online: row.is_online, last_seen: row.last_seen }
+                : p,
+            ),
+          );
+          setOtherUser((prev) =>
+            prev && prev.user_id === row.user_id
+              ? ({ ...prev, is_online: row.is_online, last_seen: row.last_seen } as typeof prev)
+              : prev,
+          );
+        },
+      )
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [conversationId, user, participants]);
+
+    // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
   useEffect(() => {
     if (!user || !otherUser || isGroup) return;
     const otherId = otherUser.user_id;
@@ -592,6 +626,12 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const lastSeenMap = useMemo(getLastSeenMessageIds, [messages, seenRecords, user?.id]);
 
+  // Any other participant currently online → drives WhatsApp-style double-check.
+  const recipientOnline = useMemo(
+    () => participants.some(p => p.user_id !== user?.id && p.is_online === true),
+    [participants, user?.id],
+  );
+
   // O(1) reply lookup map.
   const messageById = useMemo(() => {
     const m = new Map<string, ChatMessage>();
@@ -684,6 +724,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   reactions={reactionsByMessage[msg.id] || []}
                   onToggleReaction={(emoji) => toggleReaction(msg.id, emoji)}
                   animate={idx === visibleMessages.length - 1}
+                  recipientOnline={recipientOnline}
                 />
               );
             })}
