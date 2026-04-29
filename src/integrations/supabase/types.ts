@@ -14,6 +14,66 @@ export type Database = {
   }
   public: {
     Tables: {
+      cleanup_runs: {
+        Row: {
+          attachment_orphans_deleted: number
+          error: string | null
+          expired_stories_deleted: number
+          finished_at: string | null
+          id: string
+          started_at: string
+          status: string
+          story_orphans_deleted: number
+          trigger: string
+        }
+        Insert: {
+          attachment_orphans_deleted?: number
+          error?: string | null
+          expired_stories_deleted?: number
+          finished_at?: string | null
+          id?: string
+          started_at?: string
+          status?: string
+          story_orphans_deleted?: number
+          trigger: string
+        }
+        Update: {
+          attachment_orphans_deleted?: number
+          error?: string | null
+          expired_stories_deleted?: number
+          finished_at?: string | null
+          id?: string
+          started_at?: string
+          status?: string
+          story_orphans_deleted?: number
+          trigger?: string
+        }
+        Relationships: []
+      }
+      cleanup_settings: {
+        Row: {
+          enabled: boolean
+          frequency: string
+          id: number
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          enabled?: boolean
+          frequency?: string
+          id?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          enabled?: boolean
+          frequency?: string
+          id?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
+      }
       contacts: {
         Row: {
           contact_id: string
@@ -157,7 +217,15 @@ export type Database = {
           message_id?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "message_reactions_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       message_seen_by: {
         Row: {
