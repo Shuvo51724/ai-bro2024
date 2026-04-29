@@ -219,11 +219,7 @@ const MessageBubble = ({
 
   if (msg.is_deleted) {
     return (
-      <motion.div
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className={cn('flex w-full min-w-0', isMine ? 'justify-end' : 'justify-start')}
-      >
+      <Wrapper animate={animate} className={cn('flex w-full min-w-0', isMine ? 'justify-end' : 'justify-start')}>
         <div className="max-w-[85%] sm:max-w-[70%] min-w-0 w-fit rounded-2xl px-3.5 sm:px-4 py-2.5 text-[15px] sm:text-sm bg-muted/50 italic text-muted-foreground rounded-br-md">
           <p className="flex items-center gap-1.5 break-words [overflow-wrap:anywhere]">
             <Ban className="h-3.5 w-3.5" />
@@ -233,7 +229,7 @@ const MessageBubble = ({
             {format(new Date(msg.created_at), 'HH:mm')}
           </span>
         </div>
-      </motion.div>
+      </Wrapper>
     );
   }
 
@@ -245,12 +241,7 @@ const MessageBubble = ({
   const isMediaOnly = isImageOnly || isVideoOnly;
 
   return (
-    <motion.div
-      id={`msg-${msg.id}`}
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      className={cn('flex group/msg w-full min-w-0', isMine ? 'justify-end' : 'justify-start')}
-    >
+    <Wrapper id={`msg-${msg.id}`} animate={animate} className={cn('flex group/msg w-full min-w-0', isMine ? 'justify-end' : 'justify-start')}>
       {isGroup && !isMine && (
         <Avatar className="h-7 w-7 mr-2 mt-1 shrink-0">
           <AvatarFallback className="bg-secondary text-secondary-foreground text-[10px]">
@@ -608,8 +599,35 @@ const MessageBubble = ({
           </div>
         )}
       </div>
-    </motion.div>
+    </Wrapper>
   );
 };
 
-export default MessageBubble;
+/** Animate only when requested (latest bubble); otherwise render a plain div for perf. */
+const Wrapper = ({
+  animate,
+  className,
+  id,
+  children,
+}: {
+  animate: boolean;
+  className?: string;
+  id?: string;
+  children: React.ReactNode;
+}) => {
+  if (animate) {
+    return (
+      <motion.div
+        id={id}
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        className={className}
+      >
+        {children}
+      </motion.div>
+    );
+  }
+  return <div id={id} className={className}>{children}</div>;
+};
+
+export default memo(MessageBubble);
