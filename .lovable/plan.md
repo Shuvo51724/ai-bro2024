@@ -1,101 +1,70 @@
-# Plan to fix self-host/local chat slowness and chat not opening
+## Problem
+
+Seen activity is broken in chat:
+
+- Recent messages have **no rows** in `message_seen_by` even though both users opened the chat (last seen-record was Apr 28; messages from Apr 29 have none).
+- The check-mark on outgoing messages always shows a single grey tick (`Check`), never the blue double tick (`CheckCheck`), so the sender can't tell if their message was seen.
+- The recent performance refactor stopped updating `messages.status`, but the bubble still reads `msg.status` to decide which tick to render — so every message looks "sent".
+- Seen upserts are sent fire-and-forget (`void supabase...`), so RLS/auth failures (e.g. the recent "Refresh Token Not Found" error) silently swallow them. Nothing tells us why no row was inserted.
 
 ## Goal
-Make ChatVibe behave reliably outside the Lovable preview: fast startup, fast chat opening, fewer backend round-trips, no infinite loading state, and clear hosting instructions for Hostinger/local deployments.
 
-## What I found
-- The app is a Vite React SPA, not a Next.js app. Running it as a Next.js app/server can cause slow or broken behavior unless it is served as static built files.
-- Startup currently sends duplicated profile/admin/preferences/conversation requests. In the performance profile, the same profile and notification requests ran multiple times, and online/offline profile updates fired repeatedly.
-- Opening a chat still requires many separate backend requests: conversation, participants, messages, deleted messages, profiles, contact relationship, seen records, reactions, notification preferences.
-- Some “fire and forget” seen-status upserts can conflict with current RLS rules when the row already exists, because upsert may need update permissions. This can create hidden failures and extra work.
-- Chat realtime listeners currently receive some global table events and filter in the browser; that can become expensive when hosted outside the preview or with more users/messages.
+Seen activity must be visible and reliable:
 
-## Changes to make
+1. When the recipient has the chat open, the sender's last message gets a **blue double tick** within ~1 second.
+2. Seen-by avatars (Messenger style) appear under the last message each participant has read.
+3. Works after a session refresh (no silent failure on transient auth issues).
 
-### 1. Fix duplicate auth/session loading
-Update `src/contexts/AuthContext.tsx` so session/profile/admin loading is deduped and always finishes cleanly.
+## Changes
 
-- Avoid double-loading from both `onAuthStateChange` and `getSession`.
-- Cache/dedupe the current profile/admin fetch per user.
-- Put `setIsLoading(false)` in a safe `finally` path so the app cannot stay on the loading screen forever if one request fails.
-- Reduce repeated online/offline profile writes:
-  - set online once per active user session,
-  - keep a low-frequency heartbeat,
-  - avoid immediate online then offline PATCH storms caused by repeated auth state updates.
+### 1. Derive tick color from `seenBy`, not from `messages.status`
+In `src/components/chat/MessageBubble.tsx`:
 
-### 2. Share notification preferences instead of fetching them multiple times
-Add a small notification-preferences context/provider and keep the existing hook API.
+- Replace the `switch (msg.status)` block with logic that uses the `seenBy` prop already passed in:
+  - `seenBy.length > 0` → blue `<CheckCheck className="text-primary" />` (seen)
+  - else if message is older than ~1s and confirmed delivered → grey `<CheckCheck />` (delivered)
+  - else → grey `<Check />` (sent)
+- Keep `msg.status === 'sending'` / failed states intact so optimistic sends still show a clock/retry.
+- This removes the dependency on the no-longer-updated `status` column.
 
-- One fetch/subscription per logged-in user.
-- `useGlobalMessageNotifications`, `ChatHeader`, and settings components read the same cached preferences.
-- This removes duplicated `notification_preferences` requests on initial load and when opening chats.
+### 2. Make seen writes observable and resilient
+In `src/components/chat/ChatView.tsx`:
 
-### 3. Replace multi-request chat opening with a single bootstrap RPC
-Add a database migration with safe read-only helper functions:
+- Stop using `void` for seen upserts. Await them and log the error to console (silent for the user, visible during debugging).
+- Wrap the bootstrap "mark all incoming as seen" in a small helper `markSeen(messageIds)` and reuse it from:
+  - bootstrap (initial 50 messages),
+  - the realtime `INSERT messages` handler,
+  - a new `visibilitychange` listener (re-mark on tab refocus),
+  - a window `focus` listener (re-mark when returning to the app).
+- Use `upsert(rows, { onConflict: 'message_id,user_id', ignoreDuplicates: true })` (the unique constraint already exists on the table, so this is safe).
+- If a seen write fails because of an expired token, call `supabase.auth.refreshSession()` once and retry; if it still fails, surface a one-time toast so the user knows to re-login instead of staring at an unread chat.
 
-- `get_chat_bootstrap(conversation_id)` returns:
-  - conversation metadata,
-  - participants/profiles,
-  - latest 50 messages,
-  - deleted-for-me message IDs,
-  - seen records for visible messages,
-  - direct-chat relationship if applicable.
-- `get_conversation_summaries()` returns the conversation list with participant summaries and latest message using indexed lateral lookups instead of the current broad view query.
+### 3. Filter seen realtime by the visible message IDs
+In the same `seenChannel`:
 
-Security rules:
-- Only return data for conversations where the logged-in user is a participant.
-- Preserve existing RLS behavior and user privacy.
-- Do not expose admin-only data.
+- Build a `Set` of currently visible message IDs from `messages` and ignore inserts for IDs not in the set. Prevents wasted React updates and stops cross-conversation noise.
+- Keep the existing `setSeenRecords` dedup check.
 
-### 4. Update `ConversationList` to use the optimized summary loader
-Modify `src/components/chat/ConversationList.tsx`:
+### 4. Robust "last seen per user" on the sender side
+Already implemented in `getLastSeenMessageIds`, but:
 
-- Load all conversation rows via the new single summary call.
-- Keep the existing UI and hidden/locked behavior unchanged.
-- Keep realtime refresh, but debounce and ignore irrelevant events as early as possible.
-- Add a safe fallback/error toast if the optimized loader fails.
+- Memoize keyed on `messages.length`, the latest message id, and `seenRecords.length` so the map only rebuilds when something actually changes.
+- Pass the resulting `seenBy` array to `MessageBubble` only for the message that is the latest-seen for at least one user (current behaviour) — confirm no off-by-one when the user reads their own message.
 
-### 5. Update `ChatView` to open immediately and load data progressively
-Modify `src/components/chat/ChatView.tsx`:
+### 5. Keep `cloud_status` healthy and surface auth issues
+In `src/contexts/AuthContext.tsx`:
 
-- Use the new chat bootstrap function for initial open.
-- Add an initial loading/error state inside the chat pane instead of leaving the user with an indefinite blank/loading experience.
-- Keep optimistic sends so outgoing messages appear instantly.
-- Keep “Load older messages” for older history.
-- Stop bulk-updating `messages.status` on chat open; derive seen state from `message_seen_by` where possible.
-- Use `upsert(..., { ignoreDuplicates: true })` or equivalent insert-do-nothing behavior for seen records so duplicate seen writes do not fail.
-- Filter seen/reaction realtime callbacks by currently visible message IDs before touching React state.
+- On `TOKEN_REFRESHED` / `SIGNED_OUT` events, clear in-memory caches so a stale uid never silently fails RLS.
+- If `getSession()` throws `refresh_token_not_found`, redirect to `/login` instead of leaving the app in a half-authenticated state where seen writes silently 401.
 
-### 6. Stabilize per-message props to protect render performance
-Small follow-up cleanup in `ChatView` / `MessageBubble`:
+## Files to change
 
-- Memoize sender-name/profile maps.
-- Avoid recreating `onToggleReaction` closures for every message on every render where practical.
-- Keep older messages rendered as plain divs and animate only the newest message.
+- `src/components/chat/MessageBubble.tsx` — derive tick from `seenBy`.
+- `src/components/chat/ChatView.tsx` — robust `markSeen`, focus/visibility re-mark, filtered seen realtime.
+- `src/contexts/AuthContext.tsx` — handle expired refresh token gracefully.
 
-### 7. Add correct Hostinger/local deployment notes
-Update `README.md` with a short deployment section:
+## Out of scope
 
-- This is a Vite React SPA.
-- Build command: `npm install` then `npm run build`.
-- Deploy the generated `dist/` folder to Hostinger/static hosting.
-- Do not run it as a Next.js SSR app unless it is intentionally wrapped as a static asset.
-- Ensure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are present at build time when self-hosting.
-- Configure SPA fallback to `index.html` for direct refresh/deep links.
-
-## Files expected to change
-- `src/contexts/AuthContext.tsx`
-- `src/hooks/useNotificationPreferences.ts`
-- Possibly a new notification preferences provider/context file
-- `src/App.tsx`
-- `src/components/chat/ConversationList.tsx`
-- `src/components/chat/ChatView.tsx`
-- `src/components/chat/ChatHeader.tsx` if needed for shared preferences
-- New database migration for optimized read functions
-- `README.md`
-
-## What will not change
-- No visual redesign.
-- No generated backend client/type files will be edited manually.
-- Existing auth, chat UI, hidden/locked chats, reactions, replies, stories, and calls should keep working.
-- No data deletion or destructive migration.
+- No DB schema changes; the `message_seen_by` table and its unique constraint are already correct.
+- No visual redesign of the bubble.
+- No changes to reactions, replies, stories, or notification preferences.
