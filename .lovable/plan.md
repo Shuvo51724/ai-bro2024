@@ -1,70 +1,71 @@
-## Problem
+## What I found (the real bug, not what we thought)
 
-Seen activity is broken in chat:
+I queried the database directly to check what is actually happening.
 
-- Recent messages have **no rows** in `message_seen_by` even though both users opened the chat (last seen-record was Apr 28; messages from Apr 29 have none).
-- The check-mark on outgoing messages always shows a single grey tick (`Check`), never the blue double tick (`CheckCheck`), so the sender can't tell if their message was seen.
-- The recent performance refactor stopped updating `messages.status`, but the bubble still reads `msg.status` to decide which tick to render — so every message looks "sent".
-- Seen upserts are sent fire-and-forget (`void supabase...`), so RLS/auth failures (e.g. the recent "Refresh Token Not Found" error) silently swallow them. Nothing tells us why no row was inserted.
+**Direction A — your messages (robin → other user):**
+The other user has NEVER marked any of your messages as seen. The `message_seen_by` table has zero rows for `sender_id = robin`. That's why no avatar ever appears under your bubbles.
 
-## Goal
+**Direction B — their messages (other user → robin):**
+Every one of their messages has a seen entry from robin within ~1 second. So when *you* receive a message, the seen flow works perfectly.
 
-Seen activity must be visible and reliable:
+So the previous fixes to `MessageBubble` (single ✓ / double ✓✓ / hide-when-seen) are actually correct. The reason the screenshot looks broken is that:
 
-1. When the recipient has the chat open, the sender's last message gets a **blue double tick** within ~1 second.
-2. Seen-by avatars (Messenger style) appear under the last message each participant has read.
-3. Works after a session refresh (no silent failure on transient auth issues).
+1. The recipient's session is never calling `markSeen` for your messages.
+2. Both profiles currently have `is_online = false` in the DB (last update hours ago), so even when the recipient is actively typing, the ticks correctly stay at single ✓ because we never flip them back to online quickly enough.
 
-## Changes
+There's also a small data smell: the recipient profile (`7f9da9ef…`) has `username = NULL`, suggesting they signed up but never completed the profile. Anything that gates by username could silently break their seen flow.
 
-### 1. Derive tick color from `seenBy`, not from `messages.status`
-In `src/components/chat/MessageBubble.tsx`:
+## Plan
 
-- Replace the `switch (msg.status)` block with logic that uses the `seenBy` prop already passed in:
-  - `seenBy.length > 0` → blue `<CheckCheck className="text-primary" />` (seen)
-  - else if message is older than ~1s and confirmed delivered → grey `<CheckCheck />` (delivered)
-  - else → grey `<Check />` (sent)
-- Keep `msg.status === 'sending'` / failed states intact so optimistic sends still show a clock/retry.
-- This removes the dependency on the no-longer-updated `status` column.
+### 1. Find why the recipient never marks messages as seen
+Add a one-shot diagnostic: when the chat opens and `markSeen` is skipped or fails, log it to the in-app debug panel with a clear reason (no user, no ids, RLS denial, JWT expired, etc.). We already have `logDebug`; we just need to also log the *skip* cases (`!user`, `!messageIds.length`, tab hidden) so we can see, on the recipient's device, why it never fires.
 
-### 2. Make seen writes observable and resilient
-In `src/components/chat/ChatView.tsx`:
+Likely causes (in order of probability):
+- The recipient never actually opens the conversation in the foreground — `markSeen` only runs when they enter `ChatView` or the tab becomes visible. If they only see the notification and reply from somewhere else, no seen row is written.
+- Their auth session is stale and `upsert` is being silently rejected. The current `markSeen` already retries after `refreshSession()`, but only when the error message contains "jwt"/"auth"/"refresh". A 401 with a generic message would slip through. Broaden the auth-retry detection to also cover HTTP status 401 / PostgREST code `PGRST301`.
+- `auth.uid()` returns NULL during the upsert (no Authorization header reached PostgREST). Add an explicit `getSession()` check right before the upsert and log the result.
 
-- Stop using `void` for seen upserts. Await them and log the error to console (silent for the user, visible during debugging).
-- Wrap the bootstrap "mark all incoming as seen" in a small helper `markSeen(messageIds)` and reuse it from:
-  - bootstrap (initial 50 messages),
-  - the realtime `INSERT messages` handler,
-  - a new `visibilitychange` listener (re-mark on tab refocus),
-  - a window `focus` listener (re-mark when returning to the app).
-- Use `upsert(rows, { onConflict: 'message_id,user_id', ignoreDuplicates: true })` (the unique constraint already exists on the table, so this is safe).
-- If a seen write fails because of an expired token, call `supabase.auth.refreshSession()` once and retry; if it still fails, surface a one-time toast so the user knows to re-login instead of staring at an unread chat.
+### 2. Make presence reflect reality so ✓✓ actually appears
+Today we set `is_online = true` only on mount and once every 5 minutes, and to `false` only on `beforeunload` (which is unreliable on mobile). Result: people look offline even while they're actively chatting, so ticks stay at single ✓.
 
-### 3. Filter seen realtime by the visible message IDs
-In the same `seenChannel`:
+Replace this with:
+- A 30-second heartbeat (`is_online = true`, `last_seen = now()`) while the tab is visible.
+- Flip to `is_online = false` on `visibilitychange → hidden` and on `pagehide` (mobile-safe), in addition to `beforeunload`.
+- Treat anyone whose `last_seen` is within the last 60 seconds as online on the client, even if `is_online` hasn't been refreshed yet. This is the trick WhatsApp/Messenger use to avoid flicker.
 
-- Build a `Set` of currently visible message IDs from `messages` and ignore inserts for IDs not in the set. Prevents wasted React updates and stops cross-conversation noise.
-- Keep the existing `setSeenRecords` dedup check.
+This means: as soon as the recipient opens the app, the next message you send shows ✓✓; if they close the tab, within ~60s your subsequent messages drop back to ✓.
 
-### 4. Robust "last seen per user" on the sender side
-Already implemented in `getLastSeenMessageIds`, but:
+### 3. Make the "seen" avatar appear the moment they read
+Two small follow-ups so the avatar shows reliably once data starts flowing:
 
-- Memoize keyed on `messages.length`, the latest message id, and `seenRecords.length` so the map only rebuilds when something actually changes.
-- Pass the resulting `seenBy` array to `MessageBubble` only for the message that is the latest-seen for at least one user (current behaviour) — confirm no off-by-one when the user reads their own message.
+- The `seen` realtime channel currently filters by `knownMessageIdsRef`, which is populated from the bootstrap (the last 50 messages). When a brand-new message you just sent gets seen, the seen INSERT arrives — make sure the message id from your own optimistic INSERT is added to `knownMessageIdsRef` *before* the seen event can arrive (it's currently added in the message INSERT handler, which is fine for the recipient but races for the sender). Add the real id to the set inside `sendMessage` once the insert returns.
+- When `participants` reloads (e.g., the recipient finally fills in their username), re-derive `seenBy` so the avatar can render. Today `seenBy` already depends on `participants`, so just verify the `MessageBubble` `memo` doesn't block the re-render — pass a stable `seenBy` reference via `useMemo` keyed on `seenRecords + participants` so memoized bubbles update.
 
-### 5. Keep `cloud_status` healthy and surface auth issues
-In `src/contexts/AuthContext.tsx`:
+### 4. Guard against the NULL-username recipient case
+The other account has no username. If anything in the seen flow (or any RLS policy) silently depends on a non-null username, fix it by either:
+- Backfilling the username from `auth.users.raw_user_meta_data->>'username'` when missing on profile load, or
+- At minimum, surfacing a banner asking that user to complete their profile.
 
-- On `TOKEN_REFRESHED` / `SIGNED_OUT` events, clear in-memory caches so a stale uid never silently fails RLS.
-- If `getSession()` throws `refresh_token_not_found`, redirect to `/login` instead of leaving the app in a half-authenticated state where seen writes silently 401.
+We don't yet know this is the cause — but it's worth ruling out while we're in here.
 
-## Files to change
+## Technical details
 
-- `src/components/chat/MessageBubble.tsx` — derive tick from `seenBy`.
-- `src/components/chat/ChatView.tsx` — robust `markSeen`, focus/visibility re-mark, filtered seen realtime.
-- `src/contexts/AuthContext.tsx` — handle expired refresh token gracefully.
+Files to change:
+- `src/components/chat/ChatView.tsx`
+  - Broaden auth-retry detection in `markSeen` (status 401, PGRST301, empty message).
+  - Pre-`upsert` `getSession()` check; log when session is missing.
+  - Log all skip paths (`!user`, `!ids.length`, `document.hidden`).
+  - Add real message id to `knownMessageIdsRef` immediately after server insert in `sendMessage`.
+  - Memoize `seenBy` arrays so `MessageBubble`'s `memo` updates correctly.
+- `src/contexts/AuthContext.tsx`
+  - Replace 5-minute interval with 30-second visible-tab heartbeat.
+  - Add `visibilitychange`, `pagehide` offline handlers; keep `beforeunload`.
+- `src/components/chat/ChatView.tsx` (presence)
+  - Compute `recipientOnline` as `is_online === true || (last_seen within 60s)`.
+
+No DB migration is required for the bug fix itself. If we choose to backfill missing usernames (step 4), that becomes a separate migration we'll confirm with you first.
 
 ## Out of scope
 
-- No DB schema changes; the `message_seen_by` table and its unique constraint are already correct.
-- No visual redesign of the bubble.
-- No changes to reactions, replies, stories, or notification preferences.
+- Changing the seen-receipt UX (still Messenger-style: avatars on the latest seen msg per user, ticks otherwise).
+- Push notifications wake-up to mark-as-seen in the background — that requires a service worker and is a much larger piece of work.
