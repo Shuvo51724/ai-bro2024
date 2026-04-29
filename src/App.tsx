@@ -9,6 +9,7 @@ import { ThemeProvider } from "@/contexts/ThemeContext";
 import { NotificationPrefsProvider } from "@/hooks/useNotificationPreferences";
 import Index from "./pages/Index";
 import Login from "./pages/Login";
+import DebugPanel from "@/components/debug/DebugPanel";
 
 // Lazy-load less-critical routes for a faster initial load
 const Register = lazy(() => import("./pages/Register"));
@@ -70,6 +71,7 @@ const App = () => (
                   <Route path="*" element={<NotFound />} />
                 </Routes>
               </Suspense>
+              <DebugPanel />
             </BrowserRouter>
           </TooltipProvider>
         </NotificationPrefsProvider>
