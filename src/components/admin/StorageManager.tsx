@@ -32,7 +32,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
-import { formatDistanceToNow } from "date-fns";
+import { safeDistanceToNow } from "@/lib/date-utils";
 
 interface Stats {
   buckets: Record<string, { files: number; bytes: number }>;
@@ -346,7 +346,7 @@ const StorageManager = () => {
                   {runs.map((r) => (
                     <div key={r.id} className="grid grid-cols-12 gap-2 px-3 py-2 text-xs border-t border-border items-center">
                       <div className="col-span-3 text-foreground" title={new Date(r.started_at).toLocaleString()}>
-                        {formatDistanceToNow(new Date(r.started_at), { addSuffix: true })}
+                        {safeDistanceToNow(r.started_at, { addSuffix: true })}
                       </div>
                       <div className="col-span-2 text-muted-foreground capitalize">{r.trigger}</div>
                       <div className="col-span-2 text-foreground">{r.expired_stories_deleted}</div>

@@ -8,7 +8,7 @@ import { Search, Plus, Moon, Sun, LogOut, Users, EyeOff, Eye, Lock, Unlock, More
 import { useTheme } from '@/contexts/ThemeContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { formatDistanceToNow } from 'date-fns';
+import { safeDistanceToNow } from '@/lib/date-utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import SearchUsersDialog from './SearchUsersDialog';
 import CreateGroupDialog from './CreateGroupDialog';
@@ -295,7 +295,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                     </p>
                     {conv.lastMessage && (
                       <span className="text-[10px] text-muted-foreground whitespace-nowrap">
-                        {formatDistanceToNow(new Date(conv.lastMessage.created_at), { addSuffix: false })}
+                        {safeDistanceToNow(conv.lastMessage.created_at, { addSuffix: false })}
                       </span>
                     )}
                   </div>
