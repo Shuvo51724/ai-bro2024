@@ -134,7 +134,24 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   // Robust seen-mark: awaits the upsert, retries once after auth refresh on 401-style failures.
   const markSeen = useCallback(
     async (messageIds: string[]) => {
-      if (!user || !messageIds.length) return;
+      if (!user) {
+        logDebug('auth', 'ChatView.markSeen', 'skipped: no user');
+        return;
+      }
+      if (!messageIds.length) return;
+
+      // Surface auth state up-front: PostgREST will return 401 / RLS denial if
+      // the JWT isn't being attached, and the error message isn't always obvious.
+      try {
+        const { data: sess } = await supabase.auth.getSession();
+        if (!sess?.session) {
+          logDebug('auth', 'ChatView.markSeen', 'skipped: no active session');
+          return;
+        }
+      } catch (e) {
+        logDebug('auth', 'ChatView.markSeen', 'getSession threw', e);
+      }
+
       const rows = messageIds.map((id) => ({ message_id: id, user_id: user.id }));
       const attempt = () =>
         supabase
@@ -143,11 +160,20 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       let { error } = await attempt();
       if (error) {
         const msg = (error.message || '').toLowerCase();
-        const looksAuth = msg.includes('jwt') || msg.includes('refresh') || msg.includes('auth');
+        const code = (error as any)?.code as string | undefined;
+        const status = (error as any)?.status as number | undefined;
+        const looksAuth =
+          msg.includes('jwt') ||
+          msg.includes('refresh') ||
+          msg.includes('auth') ||
+          status === 401 ||
+          code === 'PGRST301' ||
+          code === 'PGRST302' ||
+          (!msg && (status === 401 || status === 403));
         const looksRls = msg.includes('row-level security') || msg.includes('violates') || (error as any)?.code === '42501';
         logDebug(looksAuth ? 'auth' : looksRls ? 'rls' : 'error', 'ChatView.markSeen',
           `upsert failed (${messageIds.length} ids): ${error.message}`,
-          { code: (error as any)?.code, ids: messageIds.slice(0, 5) });
+          { code, status, ids: messageIds.slice(0, 5) });
         if (looksAuth) {
           try {
             await supabase.auth.refreshSession();
@@ -277,6 +303,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           // Only mark seen if the tab is visible; otherwise re-mark on focus.
           if (typeof document === 'undefined' || document.visibilityState === 'visible') {
             void markSeen([msg.id]);
+          } else {
+            logDebug('seen', 'ChatView.realtime',
+              `deferred mark-seen (tab hidden) ${msg.id.slice(0, 8)}`);
           }
         }
       })
@@ -462,6 +491,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
     // Replace temp with the real row (realtime INSERT also dedupes via id).
     if (data) {
+      // Track the real id so the seen-channel filter accepts inbound seen events
+      // even if they arrive before our own messages-INSERT realtime callback runs.
+      knownMessageIdsRef.current.add(data.id);
       setMessages((prev) => {
         const withoutTemp = prev.filter((m) => m.id !== tempId);
         if (withoutTemp.some((m) => m.id === data.id)) return withoutTemp;
@@ -627,8 +659,20 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const lastSeenMap = useMemo(getLastSeenMessageIds, [messages, seenRecords, user?.id]);
 
   // Any other participant currently online → drives WhatsApp-style double-check.
+  // Treat a recent (< 60s) last_seen as online too — accounts for the heartbeat
+  // gap so ticks update while the recipient is actively chatting.
   const recipientOnline = useMemo(
-    () => participants.some(p => p.user_id !== user?.id && p.is_online === true),
+    () => {
+      const RECENT_MS = 60 * 1000;
+      const now = Date.now();
+      return participants.some((p) => {
+        if (p.user_id === user?.id) return false;
+        if (p.is_online === true) return true;
+        if (!p.last_seen) return false;
+        const t = Date.parse(p.last_seen);
+        return Number.isFinite(t) && now - t < RECENT_MS;
+      });
+    },
     [participants, user?.id],
   );
 

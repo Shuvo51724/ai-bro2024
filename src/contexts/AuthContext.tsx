@@ -150,14 +150,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .eq('user_id', userId);
     };
 
-    setOnline();
+    // Heartbeat while the tab is visible so other clients see ✓✓ in near real time.
+    const HEARTBEAT_MS = 30 * 1000;
+    const tick = () => {
+      if (cancelled) return;
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        setOnline();
+      }
+    };
+    tick();
+    const interval = setInterval(tick, HEARTBEAT_MS);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') setOnline();
+      else setOffline();
+    };
+
     window.addEventListener('beforeunload', setOffline);
-    // Lower frequency heartbeat — every 5 minutes is plenty for "last seen".
-    const interval = setInterval(() => { if (!cancelled) setOnline(); }, 5 * 60 * 1000);
+    window.addEventListener('pagehide', setOffline);
+    document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       cancelled = true;
       window.removeEventListener('beforeunload', setOffline);
+      window.removeEventListener('pagehide', setOffline);
+      document.removeEventListener('visibilitychange', handleVisibility);
       clearInterval(interval);
     };
   }, [user?.id]);
