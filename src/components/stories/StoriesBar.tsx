@@ -32,19 +32,27 @@ const StoriesBar = () => {
 
     if (!stories) return;
 
-    const userIds = [...new Set(stories.map(s => s.user_id))];
+    // Single-pass grouping: bucket stories by user, then enrich with profiles.
+    const storiesByUser = new Map<string, Story[]>();
+    for (const s of stories) {
+      const arr = storiesByUser.get(s.user_id) || [];
+      arr.push(s);
+      storiesByUser.set(s.user_id, arr);
+    }
+    const userIds = Array.from(storiesByUser.keys());
     const { data: profiles } = await supabase
       .from('profiles')
       .select('user_id, username, avatar_url')
       .in('user_id', userIds);
+    const profileMap = new Map((profiles || []).map(p => [p.user_id, p]));
 
     const grouped: GroupedStory[] = userIds.map(uid => {
-      const profile = profiles?.find(p => p.user_id === uid);
+      const profile = profileMap.get(uid);
       return {
         userId: uid,
         username: profile?.username || 'Unknown',
         avatarUrl: profile?.avatar_url || null,
-        stories: stories.filter(s => s.user_id === uid),
+        stories: storiesByUser.get(uid) || [],
       };
     });
 
