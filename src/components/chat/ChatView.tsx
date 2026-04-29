@@ -218,7 +218,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         filter: `conversation_id=eq.${conversationId}`,
       }, (payload) => {
         const msg = payload.new as ChatMessage;
-        setMessages(prev => [...prev, msg]);
+        setMessages(prev => {
+          // Dedup: if our optimistic insert (or prior realtime) already added it, skip.
+          if (prev.some(m => m.id === msg.id)) return prev;
+          return [...prev, msg];
+        });
         scrollToBottom();
         if (msg.sender_id !== user.id) {
           supabase.from('messages').update({ status: 'seen' }).eq('id', msg.id);
