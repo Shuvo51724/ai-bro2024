@@ -543,7 +543,14 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     return result;
   };
 
-  const lastSeenMap = getLastSeenMessageIds();
+  const lastSeenMap = useMemo(getLastSeenMessageIds, [messages, seenRecords, user?.id]);
+
+  // O(1) reply lookup map.
+  const messageById = useMemo(() => {
+    const m = new Map<string, ChatMessage>();
+    for (const msg of messages) m.set(msg.id, msg);
+    return m;
+  }, [messages]);
 
   // Neutral fallbacks while relationship is still resolving (no flash to Friend).
   const themeClass = isGroup || !relationship ? '' : relationshipThemeClass[relationship];
