@@ -38,6 +38,8 @@ export function useMessageReactions(conversationId: string | null | undefined) {
     const set = knownMessageIds.current;
     let changed = false;
     for (const id of ids) {
+      // Skip optimistic temp ids (e.g. "tmp-…") — they aren't valid uuids.
+      if (!id || id.startsWith('tmp-')) continue;
       if (!set.has(id)) { set.add(id); changed = true; }
     }
     if (changed) setTrackedIds(Array.from(set));
