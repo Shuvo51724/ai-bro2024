@@ -59,6 +59,8 @@ interface MessageBubbleProps {
   onToggleReaction?: (emoji: string) => void;
   /** When true, plays the entry animation. Older bubbles skip it for perf. */
   animate?: boolean;
+  /** True if any non-self recipient is currently online (drives WhatsApp-style ticks). */
+  recipientOnline?: boolean;
 }
 
 /**
@@ -124,7 +126,7 @@ const renderMessageContent = (text: string, mentionedUsernames: string[]) => {
 };
 
 const MessageBubble = ({
-  msg, isMine, isGroup, senderName, replyMessage, seenBy,
+  msg, isMine, isGroup, senderName, replyMessage, seenBy, recipientOnline,
   onReply, onUnsend, onDeleteForMe, onScrollToMessage, userId, mentionedUsernames = [],
   reactions = [], onToggleReaction, animate = false,
 }: MessageBubbleProps) => {
@@ -210,13 +212,13 @@ const MessageBubble = ({
 
   const renderStatus = () => {
     if (msg.sender_id !== userId) return null;
-    // Derive tick from seenBy (no longer rely on messages.status which we stopped updating).
-    if (seenBy && seenBy.length > 0) {
-      return <CheckCheck className="h-3 w-3 text-primary" />;
-    }
-    if (msg.status === 'delivered' || msg.status === 'seen') {
+    // Seen → handled by Messenger-style avatars below; hide the tick to avoid duplication.
+    if (seenBy && seenBy.length > 0) return null;
+    // Online recipient → double grey check (delivered).
+    if (recipientOnline) {
       return <CheckCheck className="h-3 w-3 text-muted-foreground" />;
     }
+    // Offline recipient → single grey check (sent).
     return <Check className="h-3 w-3 text-muted-foreground" />;
   };
 
