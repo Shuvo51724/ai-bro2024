@@ -128,6 +128,43 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     setHasMore((data?.length || 0) === 50);
   }, [loadingOlder, messages, conversationId, toast]);
 
+  // Robust seen-mark: awaits the upsert, retries once after auth refresh on 401-style failures.
+  const markSeen = useCallback(
+    async (messageIds: string[]) => {
+      if (!user || !messageIds.length) return;
+      const rows = messageIds.map((id) => ({ message_id: id, user_id: user.id }));
+      const attempt = () =>
+        supabase
+          .from('message_seen_by')
+          .upsert(rows, { onConflict: 'message_id,user_id', ignoreDuplicates: true });
+      let { error } = await attempt();
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        const looksAuth = msg.includes('jwt') || msg.includes('refresh') || msg.includes('auth');
+        if (looksAuth) {
+          try {
+            await supabase.auth.refreshSession();
+            ({ error } = await attempt());
+          } catch {
+            /* fall through to warning */
+          }
+        }
+        if (error) {
+          console.warn('[seen] upsert failed', error);
+          if (!seenAuthWarnedRef.current && looksAuth) {
+            seenAuthWarnedRef.current = true;
+            toast({
+              title: 'Session expired',
+              description: 'Please sign in again so read receipts can sync.',
+              variant: 'destructive',
+            });
+          }
+        }
+      }
+    },
+    [user, toast],
+  );
+
   useEffect(() => {
     if (!user || !conversationId) return;
     let cancelled = false;
