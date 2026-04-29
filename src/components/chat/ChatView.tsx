@@ -79,6 +79,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const participantsRef = useRef<ParticipantProfile[]>([]);
   const lastTypingSentRef = useRef(0);
   const typingChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
   const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number } | null>(null);
   const [recording, setRecording] = useState(false);
 
