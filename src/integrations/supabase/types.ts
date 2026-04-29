@@ -532,6 +532,8 @@ export type Database = {
     }
     Functions: {
       generate_unique_id: { Args: never; Returns: string }
+      get_chat_bootstrap: { Args: { _conversation_id: string }; Returns: Json }
+      get_conversation_summaries: { Args: never; Returns: Json }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
