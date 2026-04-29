@@ -63,99 +63,50 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   const fetchConversations = useCallback(async () => {
     if (!user) return;
 
-    const { data: participations } = await supabase
-      .from('conversation_participants')
-      .select('conversation_id, is_hidden, is_locked')
-      .eq('user_id', user.id);
-
-    if (!participations?.length) return;
-
-    const convIds = participations.map(p => p.conversation_id);
-    const participationMap = new Map(participations.map(p => [p.conversation_id, p]));
-    convIdsRef.current = new Set(convIds);
-
-    // Batch all related queries in parallel instead of N+1
-    const [convosRes, allPartsRes, lastMsgsRes] = await Promise.all([
-      supabase.from('conversations').select('id, type, name, avatar_url').in('id', convIds),
-      supabase.from('conversation_participants').select('conversation_id, user_id').in('conversation_id', convIds),
-      // One row per conversation (latest message) via the database view —
-      // avoids loading the entire message history of every chat.
-      supabase
-        .from('conversation_last_message' as any)
-        .select('conversation_id, content, created_at, sender_id')
-        .in('conversation_id', convIds),
-    ]);
-
-    const convoMap = new Map((convosRes.data || []).map(c => [c.id, c]));
-    const partsByConv = new Map<string, string[]>();
-    for (const p of allPartsRes.data || []) {
-      if (p.user_id === user.id) continue;
-      const arr = partsByConv.get(p.conversation_id) || [];
-      arr.push(p.user_id);
-      partsByConv.set(p.conversation_id, arr);
-    }
-    const lastMsgByConv = new Map<string, { content: string | null; created_at: string; sender_id: string }>();
-    for (const m of (lastMsgsRes.data as any[] | null) || []) {
-      lastMsgByConv.set(m.conversation_id, {
-        content: m.content,
-        created_at: m.created_at,
-        sender_id: m.sender_id,
+    // Single round-trip via SECURITY DEFINER RPC. This replaces ~5 separate
+    // queries and works the same in preview, localhost, and self-hosting.
+    const { data, error } = await supabase.rpc('get_conversation_summaries' as any);
+    if (error) {
+      console.error('[chat-list] bootstrap failed', error);
+      toast({
+        title: 'Could not load conversations',
+        description: error.message,
+        variant: 'destructive',
       });
+      return;
     }
-
-    // Fetch every relevant profile in one query
-    const allOtherIds = Array.from(new Set(Array.from(partsByConv.values()).flat()));
-    const { data: allProfiles } = allOtherIds.length
-      ? await supabase
-          .from('profiles')
-          .select('user_id, username, avatar_url, is_online, last_seen, unique_id')
-          .in('user_id', allOtherIds)
-      : { data: [] as any[] };
-    const profileMap = new Map((allProfiles || []).map(p => [p.user_id, p]));
-
+    const rows = (data as any[]) || [];
     const items: ConversationItem[] = [];
-    for (const convId of convIds) {
-      const convo = convoMap.get(convId);
-      const participation = participationMap.get(convId);
-      const isGroup = convo?.type === 'group';
-      const otherIds = partsByConv.get(convId) || [];
-      if (!otherIds.length && !isGroup) continue;
-
-      const lastMessage = lastMsgByConv.get(convId);
+    const ids: string[] = [];
+    for (const row of rows) {
+      ids.push(row.id);
+      const isGroup = row.type === 'group';
+      const others = (row.other_users || []) as Array<ConversationItem['otherUser']>;
       if (isGroup) {
         items.push({
-          id: convId,
+          id: row.id,
           type: 'group',
-          name: convo?.name,
-          avatarUrl: convo?.avatar_url,
-          isHidden: participation?.is_hidden || false,
-          isLocked: participation?.is_locked || false,
-          participantNames: otherIds.map(id => profileMap.get(id)?.username || 'Unknown'),
-          lastMessage,
+          name: row.name,
+          avatarUrl: row.avatar_url,
+          isHidden: !!row.is_hidden,
+          isLocked: !!row.is_locked,
+          participantNames: others.map((p) => p?.username || 'Unknown'),
+          lastMessage: row.last_message || undefined,
         });
-      } else {
-        const otherProfile = profileMap.get(otherIds[0]);
-        if (otherProfile) {
-          items.push({
-            id: convId,
-            type: 'direct',
-            otherUser: otherProfile as ConversationItem['otherUser'],
-            isHidden: participation?.is_hidden || false,
-            isLocked: participation?.is_locked || false,
-            lastMessage,
-          });
-        }
+      } else if (others.length) {
+        items.push({
+          id: row.id,
+          type: 'direct',
+          otherUser: others[0],
+          isHidden: !!row.is_hidden,
+          isLocked: !!row.is_locked,
+          lastMessage: row.last_message || undefined,
+        });
       }
     }
-
-    items.sort((a, b) => {
-      const aTime = a.lastMessage?.created_at || '0';
-      const bTime = b.lastMessage?.created_at || '0';
-      return bTime.localeCompare(aTime);
-    });
-
+    convIdsRef.current = new Set(ids);
     setConversations(items);
-  }, [user]);
+  }, [user, toast]);
 
   useEffect(() => {
     fetchConversations();
