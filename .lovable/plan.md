@@ -1,66 +1,101 @@
-# App-wide optimization & bug fixes
+# Plan to fix self-host/local chat slowness and chat not opening
 
-Goal: tighten performance, fix the visible bugs in the console, and improve responsiveness — without changing how anything looks or works.
+## Goal
+Make ChatVibe behave reliably outside the Lovable preview: fast startup, fast chat opening, fewer backend round-trips, no infinite loading state, and clear hosting instructions for Hostinger/local deployments.
 
-## Bugs to fix
+## What I found
+- The app is a Vite React SPA, not a Next.js app. Running it as a Next.js app/server can cause slow or broken behavior unless it is served as static built files.
+- Startup currently sends duplicated profile/admin/preferences/conversation requests. In the performance profile, the same profile and notification requests ran multiple times, and online/offline profile updates fired repeatedly.
+- Opening a chat still requires many separate backend requests: conversation, participants, messages, deleted messages, profiles, contact relationship, seen records, reactions, notification preferences.
+- Some “fire and forget” seen-status upserts can conflict with current RLS rules when the row already exists, because upsert may need update permissions. This can create hidden failures and extra work.
+- Chat realtime listeners currently receive some global table events and filter in the browser; that can become expensive when hosted outside the preview or with more users/messages.
 
-1. **`reactions fetch failed` (UUID error)**
-   `useMessageReactions.trackMessageIds` is being called with optimistic message ids like `tmp-…`, which the DB rejects with `invalid input syntax for type uuid`. Filter those out before tracking and before querying.
+## Changes to make
 
-2. **React ref warning on `LinkCard`**
-   `MediaRenderer` sometimes returns `<LinkCard />` as its root element. When framer-motion's `cloneElement` flow forwards a ref through wrappers, it eventually reaches a function component that doesn't accept refs. Wrap `MediaRenderer`'s link-card return path in a plain `<div>` (or convert `LinkCard` to `forwardRef`) to silence the warning. Pick the wrapper-div fix — smaller and safer.
+### 1. Fix duplicate auth/session loading
+Update `src/contexts/AuthContext.tsx` so session/profile/admin loading is deduped and always finishes cleanly.
 
-3. **Redundant `.update({ status: 'seen' })` per realtime INSERT**
-   Currently every incoming message triggers an `UPDATE messages` and an `upsert` into `message_seen_by` from every recipient simultaneously — heavy on writes and triggers another realtime UPDATE round-trip per message. Batch to a single `upsert` into `message_seen_by` only; drop the per-message `messages.status` update inside the realtime handler (the on-open code path already handles it).
+- Avoid double-loading from both `onAuthStateChange` and `getSession`.
+- Cache/dedupe the current profile/admin fetch per user.
+- Put `setIsLoading(false)` in a safe `finally` path so the app cannot stay on the loading screen forever if one request fails.
+- Reduce repeated online/offline profile writes:
+  - set online once per active user session,
+  - keep a low-frequency heartbeat,
+  - avoid immediate online then offline PATCH storms caused by repeated auth state updates.
 
-4. **`getLastSeenMessageIds` runs on every render**
-   It scans `messages × seenRecords` each render. Memoize with `useMemo` keyed on `[messages, seenRecords, user?.id]`.
+### 2. Share notification preferences instead of fetching them multiple times
+Add a small notification-preferences context/provider and keep the existing hook API.
 
-5. **`reply lookup is O(n²)`**
-   In the message map, `messages.find(m => m.id === msg.reply_to)` runs per row. Build a `Map<id, ChatMessage>` once with `useMemo`.
+- One fetch/subscription per logged-in user.
+- `useGlobalMessageNotifications`, `ChatHeader`, and settings components read the same cached preferences.
+- This removes duplicated `notification_preferences` requests on initial load and when opening chats.
 
-## Performance optimizations
+### 3. Replace multi-request chat opening with a single bootstrap RPC
+Add a database migration with safe read-only helper functions:
 
-6. **Memoize `MessageBubble`**
-   Wrap `MessageBubble` in `React.memo` so re-renders triggered by typing/seen updates don't re-render every bubble. Pass stable callbacks from `ChatView` via `useCallback`.
+- `get_chat_bootstrap(conversation_id)` returns:
+  - conversation metadata,
+  - participants/profiles,
+  - latest 50 messages,
+  - deleted-for-me message IDs,
+  - seen records for visible messages,
+  - direct-chat relationship if applicable.
+- `get_conversation_summaries()` returns the conversation list with participant summaries and latest message using indexed lateral lookups instead of the current broad view query.
 
-7. **Stabilize callbacks in `ChatView`**
-   `handleUnsend`, `handleDeleteForMe`, `setReplyTo`, `scrollToMessage`, and the per-row `onToggleReaction` should be stable (`useCallback`) so memoized bubbles don't invalidate.
+Security rules:
+- Only return data for conversations where the logged-in user is a participant.
+- Preserve existing RLS behavior and user privacy.
+- Do not expose admin-only data.
 
-8. **Drop heavy `framer-motion` AnimatePresence on every bubble**
-   AnimatePresence + per-bubble `motion.div` adds layout & animation cost for hundreds of messages and is the source of the `MotionDOMComponent` ref propagation. Keep the entry animation only on the *latest* message, render older ones as plain divs. Easy heuristic: animate only when `msg.id === messages[messages.length - 1].id`.
+### 4. Update `ConversationList` to use the optimized summary loader
+Modify `src/components/chat/ConversationList.tsx`:
 
-9. **Throttle `seenRecords` state churn**
-   The seen-by realtime appends one record at a time per recipient; large groups can cause many state updates back-to-back. Coalesce via a small `setTimeout(0)` flush queue, or `setSeenRecords(prev => prev.some(...) ? prev : [...prev, rec])` to dedupe.
+- Load all conversation rows via the new single summary call.
+- Keep the existing UI and hidden/locked behavior unchanged.
+- Keep realtime refresh, but debounce and ignore irrelevant events as early as possible.
+- Add a safe fallback/error toast if the optimized loader fails.
 
-10. **`ConversationList` realtime debounce already exists** — keep as-is. Add the same dedupe + early-return for the `partsChannel` watcher in `useGlobalMessageNotifications` (sender info cache is good).
+### 5. Update `ChatView` to open immediately and load data progressively
+Modify `src/components/chat/ChatView.tsx`:
 
-11. **`StoriesBar` N+1 grouping**
-    `stories.filter(...)` inside the `userIds.map` is O(n²). Build a `Map<userId, Story[]>` in one pass.
+- Use the new chat bootstrap function for initial open.
+- Add an initial loading/error state inside the chat pane instead of leaving the user with an indefinite blank/loading experience.
+- Keep optimistic sends so outgoing messages appear instantly.
+- Keep “Load older messages” for older history.
+- Stop bulk-updating `messages.status` on chat open; derive seen state from `message_seen_by` where possible.
+- Use `upsert(..., { ignoreDuplicates: true })` or equivalent insert-do-nothing behavior for seen records so duplicate seen writes do not fail.
+- Filter seen/reaction realtime callbacks by currently visible message IDs before touching React state.
 
-## Responsiveness / mobile polish
+### 6. Stabilize per-message props to protect render performance
+Small follow-up cleanup in `ChatView` / `MessageBubble`:
 
-12. **Prevent iOS zoom on input focus**
-    `Input` already uses `text-base sm:text-sm` — keep it. Verify the same on `Login`, `Register`, and `SearchUsersDialog` inputs (apply `text-base` on mobile if missing).
+- Memoize sender-name/profile maps.
+- Avoid recreating `onToggleReaction` closures for every message on every render where practical.
+- Keep older messages rendered as plain divs and animate only the newest message.
 
-13. **`scrollToBottom` uses `setTimeout(100)` + `scrollIntoView`**
-    On slow devices the message bounces. Switch to `requestAnimationFrame` + `behavior: 'auto'` for the optimistic send path; keep smooth for incoming messages.
+### 7. Add correct Hostinger/local deployment notes
+Update `README.md` with a short deployment section:
 
-14. **`ChatView` input area `<input type="file">` is re-mounted on every render** — fine, but make the paperclip button `aria-label="Attach file"` for a11y.
+- This is a Vite React SPA.
+- Build command: `npm install` then `npm run build`.
+- Deploy the generated `dist/` folder to Hostinger/static hosting.
+- Do not run it as a Next.js SSR app unless it is intentionally wrapped as a static asset.
+- Ensure `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` are present at build time when self-hosting.
+- Configure SPA fallback to `index.html` for direct refresh/deep links.
 
-## Out of scope (not touched)
+## Files expected to change
+- `src/contexts/AuthContext.tsx`
+- `src/hooks/useNotificationPreferences.ts`
+- Possibly a new notification preferences provider/context file
+- `src/App.tsx`
+- `src/components/chat/ConversationList.tsx`
+- `src/components/chat/ChatView.tsx`
+- `src/components/chat/ChatHeader.tsx` if needed for shared preferences
+- New database migration for optimized read functions
+- `README.md`
 
-- DB schema, RLS, edge functions
-- Auth flow, routing
-- Visual design / theme tokens
-- The `supabase/integrations` generated files
-
-## Files that will change
-
-- `src/hooks/useMessageReactions.ts` — filter `tmp-` ids
-- `src/components/chat/MediaRenderer.tsx` — wrap LinkCard return in div
-- `src/components/chat/ChatView.tsx` — memoize maps, stable callbacks, drop redundant status update, scroll tweak, only animate latest bubble
-- `src/components/chat/MessageBubble.tsx` — `React.memo`, conditional motion wrapper
-- `src/components/stories/StoriesBar.tsx` — single-pass grouping
-
-Approve to apply.
+## What will not change
+- No visual redesign.
+- No generated backend client/type files will be edited manually.
+- Existing auth, chat UI, hidden/locked chats, reactions, replies, stories, and calls should keep working.
+- No data deletion or destructive migration.

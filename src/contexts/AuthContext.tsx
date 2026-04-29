@@ -30,12 +30,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isAdmin, setIsAdmin] = useState(false);
 
   const fetchProfile = async (userId: string) => {
-    const [profileResult, roleResult] = await Promise.all([
-      supabase.from('profiles').select('*').eq('user_id', userId).single(),
-      supabase.rpc('has_role', { _user_id: userId, _role: 'admin' }),
-    ]);
-    setProfile(profileResult.data);
-    setIsAdmin(roleResult.data === true);
+    try {
+      const [profileResult, roleResult] = await Promise.all([
+        supabase.from('profiles').select('*').eq('user_id', userId).single(),
+        supabase.rpc('has_role', { _user_id: userId, _role: 'admin' }),
+      ]);
+      setProfile(profileResult.data);
+      setIsAdmin(roleResult.data === true);
+    } catch (e) {
+      // Don't leave the app stuck if a single request fails on a self-hosted setup.
+      console.error('[auth] fetchProfile failed', e);
+    }
   };
 
   const refreshProfile = async () => {
@@ -44,21 +49,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     let mounted = true;
+    let lastUserId: string | null = null;
 
     // Set up auth listener FIRST
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, session) => {
+      (event, session) => {
         if (!mounted) return;
         setSession(session);
-        setUser(session?.user ?? null);
-        if (session?.user) {
-          // Use setTimeout to avoid Supabase auth deadlock
+        const nextUser = session?.user ?? null;
+        setUser(nextUser);
+        if (nextUser) {
+          // Skip if we've already loaded this user — prevents duplicate
+          // profile/has_role/online PATCH storms on rapid auth events.
+          if (lastUserId === nextUser.id) {
+            if (mounted) setIsLoading(false);
+            return;
+          }
+          lastUserId = nextUser.id;
+          // setTimeout avoids the Supabase auth callback deadlock.
           setTimeout(async () => {
             if (!mounted) return;
-            await fetchProfile(session.user.id);
-            if (mounted) setIsLoading(false);
+            try {
+              await fetchProfile(nextUser.id);
+            } finally {
+              if (mounted) setIsLoading(false);
+            }
           }, 0);
         } else {
+          lastUserId = null;
           setProfile(null);
           setIsAdmin(false);
           setIsLoading(false);
@@ -70,11 +88,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (!mounted) return;
       setSession(session);
-      setUser(session?.user ?? null);
-      if (session?.user) {
-        await fetchProfile(session.user.id);
+      const nextUser = session?.user ?? null;
+      setUser(nextUser);
+      try {
+        if (nextUser && lastUserId !== nextUser.id) {
+          lastUserId = nextUser.id;
+          await fetchProfile(nextUser.id);
+        }
+      } finally {
+        if (mounted) setIsLoading(false);
       }
-      if (mounted) setIsLoading(false);
     });
 
     return () => {
@@ -83,27 +106,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Update online status
+  // Update online status — only run once per user id (not on every user object
+  // change), and only flip to offline on actual page unload, not on hot reloads
+  // or auth re-renders. This avoids the online/offline PATCH storm we saw.
   useEffect(() => {
     if (!user) return;
+    const userId = user.id;
+    let cancelled = false;
 
-    const setOnline = async () => {
-      await supabase.from('profiles').update({ is_online: true, last_seen: new Date().toISOString() }).eq('user_id', user.id);
+    const setOnline = () => {
+      void supabase
+        .from('profiles')
+        .update({ is_online: true, last_seen: new Date().toISOString() })
+        .eq('user_id', userId);
     };
-    const setOffline = async () => {
-      await supabase.from('profiles').update({ is_online: false, last_seen: new Date().toISOString() }).eq('user_id', user.id);
+    const setOffline = () => {
+      void supabase
+        .from('profiles')
+        .update({ is_online: false, last_seen: new Date().toISOString() })
+        .eq('user_id', userId);
     };
 
     setOnline();
     window.addEventListener('beforeunload', setOffline);
-    const interval = setInterval(setOnline, 60000);
+    // Lower frequency heartbeat — every 5 minutes is plenty for "last seen".
+    const interval = setInterval(() => { if (!cancelled) setOnline(); }, 5 * 60 * 1000);
 
     return () => {
-      setOffline();
+      cancelled = true;
       window.removeEventListener('beforeunload', setOffline);
       clearInterval(interval);
     };
-  }, [user]);
+  }, [user?.id]);
 
   const signUp = async (email: string, password: string, username: string) => {
     const { error } = await supabase.auth.signUp({
