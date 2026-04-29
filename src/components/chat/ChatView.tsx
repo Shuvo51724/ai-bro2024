@@ -86,10 +86,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   useEffect(() => { participantsRef.current = participants; }, [participants]);
 
-  const scrollToBottom = useCallback(() => {
-    setTimeout(() => {
-      scrollRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 100);
+  const scrollToBottom = useCallback((smooth = true) => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
+    });
   }, []);
 
   const scrollToMessage = useCallback((msgId: string) => {
@@ -245,8 +245,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         });
         scrollToBottom();
         if (msg.sender_id !== user.id) {
-          supabase.from('messages').update({ status: 'seen' }).eq('id', msg.id);
-          supabase.from('message_seen_by').upsert(
+          // Avoid the per-message UPDATE round-trip; just record seen-by.
+          void supabase.from('message_seen_by').upsert(
             { message_id: msg.id, user_id: user.id },
             { onConflict: 'message_id,user_id' }
           );
@@ -273,7 +273,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         table: 'message_seen_by',
       }, (payload) => {
         const rec = payload.new as SeenRecord;
-        setSeenRecords(prev => [...prev, rec]);
+        setSeenRecords(prev =>
+          prev.some(r => r.message_id === rec.message_id && r.user_id === rec.user_id)
+            ? prev
+            : [...prev, rec]
+        );
       })
       .subscribe();
 
@@ -353,7 +357,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       is_deleted: false,
     } as ChatMessage;
     setMessages((prev) => [...prev, optimistic]);
-    scrollToBottom();
+    scrollToBottom(false);
 
     const { data, error } = await supabase
       .from('messages')
