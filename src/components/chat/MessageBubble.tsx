@@ -210,11 +210,14 @@ const MessageBubble = ({
 
   const renderStatus = () => {
     if (msg.sender_id !== userId) return null;
-    switch (msg.status) {
-      case 'sent': return <Check className="h-3 w-3 text-muted-foreground" />;
-      case 'delivered': return <CheckCheck className="h-3 w-3 text-muted-foreground" />;
-      case 'seen': return <CheckCheck className="h-3 w-3 text-primary" />;
+    // Derive tick from seenBy (no longer rely on messages.status which we stopped updating).
+    if (seenBy && seenBy.length > 0) {
+      return <CheckCheck className="h-3 w-3 text-primary" />;
     }
+    if (msg.status === 'delivered' || msg.status === 'seen') {
+      return <CheckCheck className="h-3 w-3 text-muted-foreground" />;
+    }
+    return <Check className="h-3 w-3 text-muted-foreground" />;
   };
 
   if (msg.is_deleted) {

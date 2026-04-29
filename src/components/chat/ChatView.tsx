@@ -55,6 +55,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [deletedForMe, setDeletedForMe] = useState<Set<string>>(new Set());
   const [seenRecords, setSeenRecords] = useState<SeenRecord[]>([]);
+  // Keep a ref of all known message IDs in this conversation so listeners can
+  // re-mark them as seen on focus / visibilitychange without stale closures.
+  const knownMessageIdsRef = useRef<Set<string>>(new Set());
+  const seenAuthWarnedRef = useRef(false);
   const [newMessage, setNewMessage] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
   const [showMentions, setShowMentions] = useState(false);
@@ -75,6 +79,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const participantsRef = useRef<ParticipantProfile[]>([]);
   const lastTypingSentRef = useRef(0);
   const typingChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
   const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number } | null>(null);
   const [recording, setRecording] = useState(false);
 
@@ -123,6 +129,43 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     setMessages((prev) => [...older, ...prev]);
     setHasMore((data?.length || 0) === 50);
   }, [loadingOlder, messages, conversationId, toast]);
+
+  // Robust seen-mark: awaits the upsert, retries once after auth refresh on 401-style failures.
+  const markSeen = useCallback(
+    async (messageIds: string[]) => {
+      if (!user || !messageIds.length) return;
+      const rows = messageIds.map((id) => ({ message_id: id, user_id: user.id }));
+      const attempt = () =>
+        supabase
+          .from('message_seen_by')
+          .upsert(rows, { onConflict: 'message_id,user_id', ignoreDuplicates: true });
+      let { error } = await attempt();
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        const looksAuth = msg.includes('jwt') || msg.includes('refresh') || msg.includes('auth');
+        if (looksAuth) {
+          try {
+            await supabase.auth.refreshSession();
+            ({ error } = await attempt());
+          } catch {
+            /* fall through to warning */
+          }
+        }
+        if (error) {
+          console.warn('[seen] upsert failed', error);
+          if (!seenAuthWarnedRef.current && looksAuth) {
+            seenAuthWarnedRef.current = true;
+            toast({
+              title: 'Session expired',
+              description: 'Please sign in again so read receipts can sync.',
+              variant: 'destructive',
+            });
+          }
+        }
+      }
+    },
+    [user, toast],
+  );
 
   useEffect(() => {
     if (!user || !conversationId) return;
@@ -176,6 +219,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       const msgs = ((payload.messages || []) as ChatMessage[]);
       setMessages(msgs);
       setHasMore(!!payload.has_more);
+      knownMessageIdsRef.current = new Set(msgs.map((m) => m.id));
 
       const deleted = (payload.deleted_for_me || []) as string[];
       setDeletedForMe(new Set(deleted));
@@ -187,15 +231,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       // Flush UI before scrolling so layout is final.
       requestAnimationFrame(() => scrollToBottom(false));
 
-      // Mark unseen incoming messages as seen, fire-and-forget.
-      const unseenInserts = msgs
+      // Mark unseen incoming messages as seen (awaited so we surface auth errors).
+      const unseenIds = msgs
         .filter((m) => m.sender_id !== user.id)
-        .map((m) => ({ message_id: m.id, user_id: user.id }));
-      if (unseenInserts.length) {
-        void supabase
-          .from('message_seen_by')
-          .upsert(unseenInserts, { onConflict: 'message_id,user_id', ignoreDuplicates: true });
-      }
+        .map((m) => m.id);
+      if (unseenIds.length) void markSeen(unseenIds);
     };
 
     fetchData();
@@ -215,14 +255,13 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           if (prev.some(m => m.id === msg.id)) return prev;
           return [...prev, msg];
         });
+        knownMessageIdsRef.current.add(msg.id);
         scrollToBottom();
         if (msg.sender_id !== user.id) {
-          // Avoid the per-message UPDATE round-trip; just record seen-by.
-          void supabase.from('message_seen_by').upsert(
-            { message_id: msg.id, user_id: user.id },
-            { onConflict: 'message_id,user_id' }
-          );
-          // Desktop/sound notifications are handled globally by useGlobalMessageNotifications.
+          // Only mark seen if the tab is visible; otherwise re-mark on focus.
+          if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+            void markSeen([msg.id]);
+          }
         }
       })
       .on('postgres_changes', {
@@ -245,6 +284,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         table: 'message_seen_by',
       }, (payload) => {
         const rec = payload.new as SeenRecord;
+        // Ignore inserts for messages outside this conversation (RLS already
+        // restricts but we still get other conversations the user is in).
+        if (!knownMessageIdsRef.current.has(rec.message_id)) return;
         setSeenRecords(prev =>
           prev.some(r => r.message_id === rec.message_id && r.user_id === rec.user_id)
             ? prev
@@ -267,14 +309,28 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       .subscribe();
     typingChannelRef.current = typingChannel;
 
+    // Re-mark visible incoming messages as seen when the user returns to the tab.
+    const remarkOnFocus = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const ids: string[] = [];
+      for (const m of messagesRef.current) {
+        if (m.sender_id !== user.id) ids.push(m.id);
+      }
+      if (ids.length) void markSeen(ids);
+    };
+    window.addEventListener('focus', remarkOnFocus);
+    document.addEventListener('visibilitychange', remarkOnFocus);
+
     return () => {
       cancelled = true;
       supabase.removeChannel(channel);
       supabase.removeChannel(seenChannel);
       supabase.removeChannel(typingChannel);
       typingChannelRef.current = null;
+      window.removeEventListener('focus', remarkOnFocus);
+      document.removeEventListener('visibilitychange', remarkOnFocus);
     };
-  }, [conversationId, user, scrollToBottom]);
+  }, [conversationId, user, scrollToBottom, markSeen]);
 
   // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
   useEffect(() => {
