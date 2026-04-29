@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Send, Paperclip, X, Reply, Mic } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies } from '@/lib/relationship-themes';
-import { AnimatePresence } from 'framer-motion';
 import { compressImage } from '@/lib/image-utils';
 import { uploadWithProgress } from '@/lib/upload-utils';
 import { Progress } from '@/components/ui/progress';
