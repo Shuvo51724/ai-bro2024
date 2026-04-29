@@ -102,6 +102,27 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     }
   }, []);
 
+  const loadOlderMessages = useCallback(async () => {
+    if (loadingOlder || !messages.length || !conversationId) return;
+    setLoadingOlder(true);
+    const oldest = messages[0];
+    const { data, error } = await supabase
+      .from('messages')
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
+      .eq('conversation_id', conversationId)
+      .lt('created_at', oldest.created_at)
+      .order('created_at', { ascending: false })
+      .limit(50);
+    setLoadingOlder(false);
+    if (error) {
+      toast({ title: 'Could not load older messages', description: error.message, variant: 'destructive' });
+      return;
+    }
+    const older = ((data || []) as ChatMessage[]).slice().reverse();
+    setMessages((prev) => [...older, ...prev]);
+    setHasMore((data?.length || 0) === 50);
+  }, [loadingOlder, messages, conversationId, toast]);
+
   useEffect(() => {
     if (!user || !conversationId) return;
 
