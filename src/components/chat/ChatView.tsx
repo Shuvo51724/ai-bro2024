@@ -592,6 +592,12 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const lastSeenMap = useMemo(getLastSeenMessageIds, [messages, seenRecords, user?.id]);
 
+  // Any other participant currently online → drives WhatsApp-style double-check.
+  const recipientOnline = useMemo(
+    () => participants.some(p => p.user_id !== user?.id && p.is_online === true),
+    [participants, user?.id],
+  );
+
   // O(1) reply lookup map.
   const messageById = useMemo(() => {
     const m = new Map<string, ChatMessage>();
@@ -684,6 +690,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   reactions={reactionsByMessage[msg.id] || []}
                   onToggleReaction={(emoji) => toggleReaction(msg.id, emoji)}
                   animate={idx === visibleMessages.length - 1}
+                  recipientOnline={recipientOnline}
                 />
               );
             })}
