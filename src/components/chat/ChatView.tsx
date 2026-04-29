@@ -582,10 +582,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
               </button>
             </div>
           )}
-          <AnimatePresence>
-            {visibleMessages.map((msg) => {
+          {visibleMessages.map((msg, idx) => {
               const isMine = msg.sender_id === user?.id;
-              const replyMsg = msg.reply_to ? messages.find(m => m.id === msg.reply_to) || null : null;
+              const replyMsg = msg.reply_to ? (messageById.get(msg.reply_to) || null) : null;
               const seenByUserIds = lastSeenMap.get(msg.id);
               const seenBy = seenByUserIds
                 ? participants.filter(p => seenByUserIds.includes(p.user_id))
@@ -600,7 +599,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   senderName={getSenderName(msg.sender_id)}
                   replyMessage={replyMsg}
                   seenBy={seenBy}
-                  onReply={setReplyTo}
+                  onReply={handleReply}
                   onUnsend={handleUnsend}
                   onDeleteForMe={handleDeleteForMe}
                   onScrollToMessage={scrollToMessage}
@@ -608,10 +607,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   mentionedUsernames={mentionedUsernames}
                   reactions={reactionsByMessage[msg.id] || []}
                   onToggleReaction={(emoji) => toggleReaction(msg.id, emoji)}
+                  animate={idx === visibleMessages.length - 1}
                 />
               );
             })}
-          </AnimatePresence>
           <div ref={scrollRef} />
         </div>
       </ScrollArea>
