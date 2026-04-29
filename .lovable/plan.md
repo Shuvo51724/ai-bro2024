@@ -1,58 +1,86 @@
-# Plan: Admin Can Permanently Remove Users
+# Fix slowness + add scheduled cleanup
 
-Add a destructive "Delete User" action next to the existing Ban button on the admin user detail dialog. Deleting a user wipes the auth account + all their data across the app.
+Two things in one pass:
+1. **Urgent:** the chat is slow because the reactions query is broken on every chat open and several hot tables are missing foreign keys (so PostgREST joins and RLS subqueries are unindexed).
+2. **Requested:** admin-controlled automatic daily/weekly cleanup with a visible log.
 
-## What the user gets
+## 1. Why the chat is slow (root cause)
 
-In **Admin → Users → [click user]**, the detail dialog will show two buttons:
-- **Ban / Unban** (existing)
-- **Delete User** (new, destructive red, with confirmation)
+Console shows on every chat open:
+```
+Could not find a relationship between 'message_reactions' and 'messages' in the schema cache
+```
+`useMessageReactions` runs:
+```ts
+.from('message_reactions').select('id, ..., messages!inner(conversation_id)')
+```
+There is **no foreign key** from `message_reactions.message_id` → `messages.id`, so PostgREST rejects the join. Reactions never load, the hook sits in an error state, and React keeps re-rendering. Same missing-FK situation exists on `message_seen_by`, `message_deletions`, `messages.conversation_id`, `messages.sender_id`, `conversation_participants.*`, etc. Without FKs, RLS policies that do `EXISTS (SELECT 1 FROM messages m WHERE m.id = ...)` also hit unindexed paths on inserts.
 
-Confirmation dialog requires typing the username to confirm — prevents accidental deletes. Self-delete is blocked (admin can't delete their own account from the panel).
+### Fix
+- Add the missing **foreign keys** (and matching indexes where absent):
+  - `message_reactions.message_id` → `messages(id) ON DELETE CASCADE`
+  - `message_seen_by.message_id` → `messages(id) ON DELETE CASCADE`
+  - `message_deletions.message_id` → `messages(id) ON DELETE CASCADE`
+  - `messages.conversation_id` → `conversations(id) ON DELETE CASCADE`
+  - `messages.reply_to` → `messages(id) ON DELETE SET NULL`
+  - `conversation_participants.conversation_id` → `conversations(id) ON DELETE CASCADE`
+  - `story_views.story_id` → `stories(id) ON DELETE CASCADE`
+- Add composite index `idx_messages_conv_created (conversation_id, created_at DESC)` to speed up the per-conversation message list and the "last message" query in `ConversationList`.
+- Reload PostgREST schema cache (`NOTIFY pgrst, 'reload schema'`).
 
-## What gets deleted
+After this, the reactions hook stops erroring and chat open / send latency drops.
 
-When an admin removes a user, the following is purged:
-- `auth.users` row (the actual account — they can no longer log in)
-- `profiles` row
-- `user_roles` rows
-- `messages` they sent (rows + any attached files in `message-attachments` storage)
-- `stories` they posted (rows + files in `stories` storage)
-- `story_views` they recorded
-- `message_reactions`, `message_seen_by`, `message_deletions` they created
-- `contacts` rows where they appear (either side)
-- `conversation_participants` rows (removes them from group chats; direct chats become empty shells)
-- `notification_preferences` row
-- avatar file in `avatars` storage
+## 2. Scheduled cleanup (admin-controlled) with logs
 
-## How it works (technical)
+### New table `cleanup_runs`
+Stores every run (manual or scheduled) so the admin can see history.
+- `id uuid pk`, `started_at timestamptz`, `finished_at timestamptz`
+- `trigger text` ('manual' | 'scheduled')
+- `status text` ('success' | 'error')
+- `orphan_files_deleted int`, `expired_stories_deleted int`
+- `error text null`
+- RLS: only admins can SELECT; service role inserts.
 
-**New edge function: `supabase/functions/admin-delete-user/index.ts`**
-- `verify_jwt = false`, validates JWT in code via `SUPABASE_JWKS`
-- Checks caller has `admin` role via `has_role` RPC
-- Refuses if `target_user_id === caller_user_id`
-- Body: `{ target_user_id: string, confirm_username: string }` (Zod-validated)
-- Loads target profile, verifies `confirm_username` matches
-- Uses `SUPABASE_SERVICE_ROLE_KEY` client to:
-  1. List + remove storage files: target user's avatar, all their stories media, all message attachments where `messages.sender_id = target`
-  2. Delete DB rows in dependency order: `message_seen_by`, `message_reactions`, `message_deletions`, `story_views`, `stories`, `messages` (their own), `contacts` (both sides), `conversation_participants`, `notification_preferences`, `user_roles`, `profiles`
-  3. Call `supabase.auth.admin.deleteUser(target_user_id)` last
-- Returns `{ deleted: true, counts: {...} }`
+### New table `cleanup_settings` (single row)
+- `id int pk default 1 check (id=1)`
+- `enabled boolean default false`
+- `frequency text check in ('daily','weekly') default 'daily'`
+- `updated_at`, `updated_by uuid`
+- RLS: admins SELECT/UPDATE.
 
-**Frontend changes — `src/pages/Admin.tsx`**
-- Add `Trash2` icon import + `showDeleteConfirm` state + `deleteConfirmText` state
-- Add red **Delete User** button in the user detail dialog (hidden if `selectedUser.user_id === user.id`)
-- New confirmation `Dialog` requiring the admin to type the exact username, then calls `supabase.functions.invoke('admin-delete-user', { body: { target_user_id, confirm_username } })`
-- On success: toast "User deleted", close both dialogs, `fetchData()`
+### Edge function changes
+Update existing `cleanup-storage` to:
+- Insert a `cleanup_runs` row at start, update on finish with counts/error.
+- Accept an optional `{ trigger: 'scheduled' | 'manual' }` body for logging.
 
-## Files
+### Cron jobs (pg_cron + pg_net, both already enabled)
+Create two cron schedules but **gate execution inside SQL** by reading `cleanup_settings`:
+- `cleanup-daily` at `0 3 * * *` — runs only if `enabled = true AND frequency='daily'`.
+- `cleanup-weekly` at `0 3 * * 0` — runs only if `enabled = true AND frequency='weekly'`.
 
-**Create**
-- `supabase/functions/admin-delete-user/index.ts`
+Each job calls the edge function via `net.http_post` with the service role key (inserted via Supabase insert tool, not migration, since it contains project-specific secrets).
 
-**Edit**
-- `src/pages/Admin.tsx` — add Delete button + confirmation dialog + handler
+### Admin UI (Admin → Storage tab)
+Add a new card "Scheduled Cleanup":
+- Toggle: Enabled / Disabled
+- Radio: Daily / Weekly (3:00 AM UTC)
+- "Run now" button (calls the existing manual cleanup, which now also logs)
+- **Cleanup History** table: last 20 runs (when, trigger, files deleted, stories deleted, status, error if any). Auto-refreshes after a manual run.
 
-No DB schema changes. No new secrets needed (uses existing `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_URL`, `SUPABASE_JWKS`).
+## Technical details
 
-Approve and I'll build it.
+**Files to add/edit**
+- Migration: add FKs, composite index, `cleanup_runs`, `cleanup_settings` + RLS, schema reload.
+- Insert (not migration): two `cron.schedule` calls with the function URL + service role key.
+- `supabase/functions/cleanup-storage/index.ts` — wrap work in run-logging + accept `trigger` param.
+- `src/components/admin/StorageManager.tsx` — add Scheduled Cleanup card + history table; reuse existing manual "Clear Cache".
+
+**Safety**
+- Cron jobs are no-ops when `enabled=false`, so creating them is safe immediately.
+- All FKs use `ON DELETE CASCADE` only where it matches existing app behavior (deleting a message removes its reactions/seen/deletion rows).
+
+**Out of scope**
+- Not changing the chat UI itself; the slowness fix is purely DB-level.
+- Not changing notification logic.
+
+After approval I'll run the migration, deploy the function, schedule the cron jobs, and update the admin UI.
