@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Send, Paperclip, X, Reply, Mic } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies } from '@/lib/relationship-themes';
-import { AnimatePresence } from 'framer-motion';
 import { compressImage } from '@/lib/image-utils';
 import { uploadWithProgress } from '@/lib/upload-utils';
 import { Progress } from '@/components/ui/progress';
@@ -87,10 +86,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   useEffect(() => { participantsRef.current = participants; }, [participants]);
 
-  const scrollToBottom = useCallback(() => {
-    setTimeout(() => {
-      scrollRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 100);
+  const scrollToBottom = useCallback((smooth = true) => {
+    requestAnimationFrame(() => {
+      scrollRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
+    });
   }, []);
 
   const scrollToMessage = useCallback((msgId: string) => {
@@ -246,8 +245,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         });
         scrollToBottom();
         if (msg.sender_id !== user.id) {
-          supabase.from('messages').update({ status: 'seen' }).eq('id', msg.id);
-          supabase.from('message_seen_by').upsert(
+          // Avoid the per-message UPDATE round-trip; just record seen-by.
+          void supabase.from('message_seen_by').upsert(
             { message_id: msg.id, user_id: user.id },
             { onConflict: 'message_id,user_id' }
           );
@@ -274,7 +273,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         table: 'message_seen_by',
       }, (payload) => {
         const rec = payload.new as SeenRecord;
-        setSeenRecords(prev => [...prev, rec]);
+        setSeenRecords(prev =>
+          prev.some(r => r.message_id === rec.message_id && r.user_id === rec.user_id)
+            ? prev
+            : [...prev, rec]
+        );
       })
       .subscribe();
 
@@ -354,7 +357,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       is_deleted: false,
     } as ChatMessage;
     setMessages((prev) => [...prev, optimistic]);
-    scrollToBottom();
+    scrollToBottom(false);
 
     const { data, error } = await supabase
       .from('messages')
@@ -449,15 +452,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     }
   };
 
-  const handleUnsend = async (msgId: string) => {
+  const handleUnsend = useCallback(async (msgId: string) => {
     await supabase.from('messages').update({ is_deleted: true, content: null, file_url: null, file_name: null }).eq('id', msgId);
-  };
+  }, []);
 
-  const handleDeleteForMe = async (msgId: string) => {
+  const handleDeleteForMe = useCallback(async (msgId: string) => {
     if (!user) return;
     await supabase.from('message_deletions').insert({ message_id: msgId, user_id: user.id });
     setDeletedForMe(prev => new Set(prev).add(msgId));
-  };
+  }, [user]);
+
+  const handleReply = useCallback((m: ChatMessage) => setReplyTo(m), []);
 
   const updateRelationship = async (newRel: RelationshipType) => {
     if (!user || !otherUser) return;
@@ -538,7 +543,14 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     return result;
   };
 
-  const lastSeenMap = getLastSeenMessageIds();
+  const lastSeenMap = useMemo(getLastSeenMessageIds, [messages, seenRecords, user?.id]);
+
+  // O(1) reply lookup map.
+  const messageById = useMemo(() => {
+    const m = new Map<string, ChatMessage>();
+    for (const msg of messages) m.set(msg.id, msg);
+    return m;
+  }, [messages]);
 
   // Neutral fallbacks while relationship is still resolving (no flash to Friend).
   const themeClass = isGroup || !relationship ? '' : relationshipThemeClass[relationship];
@@ -583,10 +595,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
               </button>
             </div>
           )}
-          <AnimatePresence>
-            {visibleMessages.map((msg) => {
+          {visibleMessages.map((msg, idx) => {
               const isMine = msg.sender_id === user?.id;
-              const replyMsg = msg.reply_to ? messages.find(m => m.id === msg.reply_to) || null : null;
+              const replyMsg = msg.reply_to ? (messageById.get(msg.reply_to) || null) : null;
               const seenByUserIds = lastSeenMap.get(msg.id);
               const seenBy = seenByUserIds
                 ? participants.filter(p => seenByUserIds.includes(p.user_id))
@@ -601,7 +612,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   senderName={getSenderName(msg.sender_id)}
                   replyMessage={replyMsg}
                   seenBy={seenBy}
-                  onReply={setReplyTo}
+                  onReply={handleReply}
                   onUnsend={handleUnsend}
                   onDeleteForMe={handleDeleteForMe}
                   onScrollToMessage={scrollToMessage}
@@ -609,10 +620,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   mentionedUsernames={mentionedUsernames}
                   reactions={reactionsByMessage[msg.id] || []}
                   onToggleReaction={(emoji) => toggleReaction(msg.id, emoji)}
+                  animate={idx === visibleMessages.length - 1}
                 />
               );
             })}
-          </AnimatePresence>
           <div ref={scrollRef} />
         </div>
       </ScrollArea>
