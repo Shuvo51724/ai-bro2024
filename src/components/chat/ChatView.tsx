@@ -303,6 +303,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           // Only mark seen if the tab is visible; otherwise re-mark on focus.
           if (typeof document === 'undefined' || document.visibilityState === 'visible') {
             void markSeen([msg.id]);
+          } else {
+            logDebug('seen', 'ChatView.realtime',
+              `deferred mark-seen (tab hidden) ${msg.id.slice(0, 8)}`);
           }
         }
       })
