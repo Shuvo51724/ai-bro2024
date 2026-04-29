@@ -94,6 +94,10 @@ const StorageManager = () => {
   const [confirmText, setConfirmText] = useState("");
   const [busy, setBusy] = useState<Category | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const [settings, setSettings] = useState<CleanupSettings>({ enabled: false, frequency: "daily" });
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [runs, setRuns] = useState<CleanupRun[]>([]);
+  const [runningNow, setRunningNow] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -108,9 +112,77 @@ const StorageManager = () => {
     }
   };
 
+  const loadSettings = async () => {
+    const { data } = await supabase
+      .from("cleanup_settings")
+      .select("enabled, frequency")
+      .eq("id", 1)
+      .maybeSingle();
+    if (data) setSettings({ enabled: data.enabled, frequency: data.frequency as "daily" | "weekly" });
+  };
+
+  const loadRuns = async () => {
+    const { data } = await supabase
+      .from("cleanup_runs")
+      .select("*")
+      .order("started_at", { ascending: false })
+      .limit(20);
+    if (data) setRuns(data as CleanupRun[]);
+  };
+
   useEffect(() => {
     load();
+    loadSettings();
+    loadRuns();
   }, []);
+
+  const saveSettings = async (next: Partial<CleanupSettings>) => {
+    const merged = { ...settings, ...next };
+    setSettings(merged);
+    setSavingSettings(true);
+    const { data: u } = await supabase.auth.getUser();
+    const { error } = await supabase
+      .from("cleanup_settings")
+      .update({
+        enabled: merged.enabled,
+        frequency: merged.frequency,
+        updated_at: new Date().toISOString(),
+        updated_by: u.user?.id ?? null,
+      })
+      .eq("id", 1);
+    setSavingSettings(false);
+    if (error) {
+      toast({ title: "Couldn't save schedule", description: error.message, variant: "destructive" });
+    } else {
+      toast({
+        title: "Schedule updated",
+        description: merged.enabled
+          ? `Cleanup will run ${merged.frequency} at 03:00 UTC.`
+          : "Scheduled cleanup disabled.",
+      });
+    }
+  };
+
+  const runCleanupNow = async () => {
+    setRunningNow(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("cleanup-storage", {
+        body: { trigger: "manual" },
+      });
+      if (error) throw error;
+      const d = data as any;
+      toast({
+        title: "Cleanup finished",
+        description: `Removed ${d.expiredStories ?? 0} expired stories, ${d.storyOrphans ?? 0} story orphans, ${d.attachmentOrphans ?? 0} attachment orphans.`,
+      });
+    } catch (err: any) {
+      toast({ title: "Cleanup failed", description: err.message, variant: "destructive" });
+    } finally {
+      setRunningNow(false);
+      loadRuns();
+      load();
+    }
+  };
 
   const runDelete = async () => {
     if (!pending) return;
@@ -192,6 +264,117 @@ const StorageManager = () => {
 
   return (
     <div className="space-y-6">
+      {/* Scheduled cleanup */}
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-3">
+          <CardTitle className="font-display text-base flex items-center gap-2">
+            <Clock className="h-4 w-4 text-primary" /> Scheduled Cleanup
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-5">
+          <div className="flex items-center justify-between gap-4 rounded-lg bg-secondary/20 p-3">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">Automatic cleanup</p>
+              <p className="text-xs text-muted-foreground">
+                Runs at 03:00 UTC and removes expired stories + orphan files.
+              </p>
+            </div>
+            <Switch
+              checked={settings.enabled}
+              disabled={savingSettings}
+              onCheckedChange={(v) => saveSettings({ enabled: v })}
+            />
+          </div>
+
+          <div>
+            <p className="text-xs uppercase tracking-wider text-muted-foreground mb-2">Frequency</p>
+            <RadioGroup
+              value={settings.frequency}
+              onValueChange={(v) => saveSettings({ frequency: v as "daily" | "weekly" })}
+              className="flex gap-4"
+            >
+              <div className="flex items-center gap-2">
+                <RadioGroupItem value="daily" id="freq-daily" disabled={savingSettings} />
+                <Label htmlFor="freq-daily" className="text-sm cursor-pointer">Daily</Label>
+              </div>
+              <div className="flex items-center gap-2">
+                <RadioGroupItem value="weekly" id="freq-weekly" disabled={savingSettings} />
+                <Label htmlFor="freq-weekly" className="text-sm cursor-pointer">Weekly (Sundays)</Label>
+              </div>
+            </RadioGroup>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <p className="text-xs text-muted-foreground">
+              You can also run a cleanup right now.
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={runCleanupNow}
+              disabled={runningNow}
+            >
+              {runningNow ? (
+                <><RefreshCw className="h-4 w-4 mr-1.5 animate-spin" /> Running…</>
+              ) : (
+                <><RefreshCw className="h-4 w-4 mr-1.5" /> Run cleanup now</>
+              )}
+            </Button>
+          </div>
+
+          {/* History */}
+          <div className="pt-2">
+            <div className="flex items-center justify-between mb-2">
+              <p className="text-xs uppercase tracking-wider text-muted-foreground">History (last 20)</p>
+              <Button size="sm" variant="ghost" onClick={loadRuns} className="h-7">
+                <RefreshCw className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+            {runs.length === 0 ? (
+              <p className="text-xs text-muted-foreground">No runs yet.</p>
+            ) : (
+              <div className="rounded-lg border border-border overflow-hidden">
+                <div className="grid grid-cols-12 gap-2 bg-secondary/30 px-3 py-2 text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <div className="col-span-3">When</div>
+                  <div className="col-span-2">Trigger</div>
+                  <div className="col-span-2">Stories</div>
+                  <div className="col-span-2">Story files</div>
+                  <div className="col-span-2">Attach. files</div>
+                  <div className="col-span-1 text-right">Status</div>
+                </div>
+                <div className="max-h-72 overflow-y-auto">
+                  {runs.map((r) => (
+                    <div key={r.id} className="grid grid-cols-12 gap-2 px-3 py-2 text-xs border-t border-border items-center">
+                      <div className="col-span-3 text-foreground" title={new Date(r.started_at).toLocaleString()}>
+                        {formatDistanceToNow(new Date(r.started_at), { addSuffix: true })}
+                      </div>
+                      <div className="col-span-2 text-muted-foreground capitalize">{r.trigger}</div>
+                      <div className="col-span-2 text-foreground">{r.expired_stories_deleted}</div>
+                      <div className="col-span-2 text-foreground">{r.story_orphans_deleted}</div>
+                      <div className="col-span-2 text-foreground">{r.attachment_orphans_deleted}</div>
+                      <div className="col-span-1 flex justify-end">
+                        {r.status === "success" ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                        ) : r.status === "error" ? (
+                          <XCircle className="h-4 w-4 text-destructive" aria-label={r.error ?? "error"} />
+                        ) : (
+                          <RefreshCw className="h-4 w-4 text-muted-foreground animate-spin" />
+                        )}
+                      </div>
+                      {r.status === "error" && r.error && (
+                        <div className="col-span-12 text-[11px] text-destructive/80 -mt-1">
+                          {r.error}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Clear cache */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
