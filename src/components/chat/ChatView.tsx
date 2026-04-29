@@ -557,6 +557,22 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       {/* Messages */}
       <ScrollArea className="flex-1 px-2 sm:px-4 py-3 sm:py-4 scrollbar-thin">
         <div className="space-y-3 min-w-0 w-full">
+          {bootstrapping && (
+            <div className="flex justify-center py-6">
+              <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            </div>
+          )}
+          {bootstrapError && !bootstrapping && (
+            <div className="flex flex-col items-center gap-2 py-6 text-sm text-muted-foreground">
+              <p>{bootstrapError}</p>
+              <button
+                onClick={() => { setBootstrapping(true); setBootstrapError(null); /* re-trigger by toggling cid */ }}
+                className="rounded-full px-3 py-1 bg-secondary/50 hover:bg-secondary text-xs"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {hasMore && (
             <div className="flex justify-center pb-2">
               <button
