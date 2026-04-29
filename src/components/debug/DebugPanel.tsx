@@ -26,8 +26,15 @@ const fmtTime = (ts: number) => {
 };
 
 const STORAGE_KEY = 'chatvibe:debug-panel-open';
+const ENABLE_KEY = 'chatvibe:debug-enabled';
 
 const DebugPanel = () => {
+  // Only render the floating launcher when explicitly enabled (developer-only).
+  // Toggle from devtools: localStorage.setItem('chatvibe:debug-enabled','1')
+  // The Ctrl/Cmd+Shift+D shortcut still works to open the panel on demand.
+  const [enabled, setEnabled] = useState(() => {
+    try { return localStorage.getItem(ENABLE_KEY) === '1'; } catch { return false; }
+  });
   const [open, setOpen] = useState(() => {
     try { return localStorage.getItem(STORAGE_KEY) === '1'; } catch { return false; }
   });
@@ -51,6 +58,9 @@ const DebugPanel = () => {
     const onKey = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === 'd') {
         ev.preventDefault();
+        // Shortcut also enables the panel for the session so the launcher persists.
+        try { localStorage.setItem(ENABLE_KEY, '1'); } catch { /* ignore */ }
+        setEnabled(true);
         setOpen((o) => !o);
       }
     };
@@ -59,6 +69,9 @@ const DebugPanel = () => {
   }, []);
 
   const filtered = filter === 'all' ? events : events.filter((e) => e.kind === filter);
+
+  // Hide entirely in normal usage — events still collect in the buffer.
+  if (!enabled && !open) return null;
 
   if (!open) {
     return (
