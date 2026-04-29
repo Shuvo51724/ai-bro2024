@@ -18,6 +18,7 @@ import VoiceRecorder from './VoiceRecorder';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
 import { useMessageReactions } from '@/hooks/useMessageReactions';
+import { logDebug } from '@/lib/debug-bus';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -143,12 +144,22 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       if (error) {
         const msg = (error.message || '').toLowerCase();
         const looksAuth = msg.includes('jwt') || msg.includes('refresh') || msg.includes('auth');
+        const looksRls = msg.includes('row-level security') || msg.includes('violates') || (error as any)?.code === '42501';
+        logDebug(looksAuth ? 'auth' : looksRls ? 'rls' : 'error', 'ChatView.markSeen',
+          `upsert failed (${messageIds.length} ids): ${error.message}`,
+          { code: (error as any)?.code, ids: messageIds.slice(0, 5) });
         if (looksAuth) {
           try {
             await supabase.auth.refreshSession();
+            logDebug('auth', 'ChatView.markSeen', 'refreshSession ok, retrying');
             ({ error } = await attempt());
-          } catch {
-            /* fall through to warning */
+            if (error) {
+              logDebug('auth', 'ChatView.markSeen', `retry still failed: ${error.message}`);
+            } else {
+              logDebug('seen', 'ChatView.markSeen', `retry ok (${messageIds.length} ids)`);
+            }
+          } catch (e) {
+            logDebug('auth', 'ChatView.markSeen', 'refreshSession threw', e);
           }
         }
         if (error) {
@@ -162,6 +173,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             });
           }
         }
+      } else {
+        logDebug('seen', 'ChatView.markSeen', `marked ${messageIds.length} as seen`,
+          { ids: messageIds.slice(0, 5) });
       }
     },
     [user, toast],
@@ -256,6 +270,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           return [...prev, msg];
         });
         knownMessageIdsRef.current.add(msg.id);
+        logDebug('delivered', 'ChatView.realtime',
+          `${msg.id.slice(0, 8)} from ${msg.sender_id.slice(0, 8)} (${msg.message_type})`);
         scrollToBottom();
         if (msg.sender_id !== user.id) {
           // Only mark seen if the tab is visible; otherwise re-mark on focus.
@@ -287,6 +303,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         // Ignore inserts for messages outside this conversation (RLS already
         // restricts but we still get other conversations the user is in).
         if (!knownMessageIdsRef.current.has(rec.message_id)) return;
+        logDebug('seen', 'ChatView.realtime',
+          `seen ${rec.message_id.slice(0, 8)} by ${rec.user_id.slice(0, 8)}`);
         setSeenRecords(prev =>
           prev.some(r => r.message_id === rec.message_id && r.user_id === rec.user_id)
             ? prev

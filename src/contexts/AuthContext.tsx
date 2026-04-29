@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import type { Tables } from '@/integrations/supabase/types';
+import { logDebug } from '@/lib/debug-bus';
 
 type Profile = Tables<'profiles'>;
 
@@ -35,11 +36,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         supabase.from('profiles').select('*').eq('user_id', userId).single(),
         supabase.rpc('has_role', { _user_id: userId, _role: 'admin' }),
       ]);
+      if (profileResult.error) {
+        logDebug('rls', 'AuthContext.fetchProfile',
+          `profile fetch failed: ${profileResult.error.message}`,
+          { code: (profileResult.error as any).code });
+      }
+      if (roleResult.error) {
+        logDebug('rls', 'AuthContext.fetchProfile',
+          `has_role failed: ${roleResult.error.message}`);
+      }
       setProfile(profileResult.data);
       setIsAdmin(roleResult.data === true);
-    } catch (e) {
-      // Don't leave the app stuck if a single request fails on a self-hosted setup.
+    } catch (e: any) {
       console.error('[auth] fetchProfile failed', e);
+      logDebug('error', 'AuthContext.fetchProfile', e?.message || 'unknown error', e);
     }
   };
 
@@ -55,6 +65,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         if (!mounted) return;
+        logDebug('auth', 'AuthContext.onAuthStateChange', event,
+          { hasUser: !!session?.user });
         setSession(session);
         const nextUser = session?.user ?? null;
         setUser(nextUser);
@@ -89,11 +101,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!mounted) return;
       if (error) {
         const code = (error as any)?.code || '';
+        logDebug('auth', 'AuthContext.getSession',
+          `getSession error: ${error.message}`, { code });
         if (code === 'refresh_token_not_found' || /refresh token/i.test(error.message || '')) {
-          // Stale token in localStorage — clear it so the app stops trying to
-          // use a uid the server will reject (which silently breaks RLS writes
-          // like read-receipts).
           try { await supabase.auth.signOut(); } catch { /* ignore */ }
+          logDebug('auth', 'AuthContext.getSession', 'cleared stale refresh token');
         }
       }
       setSession(session);
