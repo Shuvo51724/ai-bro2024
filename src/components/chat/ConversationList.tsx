@@ -78,11 +78,12 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     const [convosRes, allPartsRes, lastMsgsRes] = await Promise.all([
       supabase.from('conversations').select('id, type, name, avatar_url').in('id', convIds),
       supabase.from('conversation_participants').select('conversation_id, user_id').in('conversation_id', convIds),
+      // One row per conversation (latest message) via the database view —
+      // avoids loading the entire message history of every chat.
       supabase
-        .from('messages')
-        .select('id, content, created_at, sender_id, conversation_id')
-        .in('conversation_id', convIds)
-        .order('created_at', { ascending: false }),
+        .from('conversation_last_message' as any)
+        .select('conversation_id, content, created_at, sender_id')
+        .in('conversation_id', convIds),
     ]);
 
     const convoMap = new Map((convosRes.data || []).map(c => [c.id, c]));
@@ -94,10 +95,12 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
       partsByConv.set(p.conversation_id, arr);
     }
     const lastMsgByConv = new Map<string, { content: string | null; created_at: string; sender_id: string }>();
-    for (const m of lastMsgsRes.data || []) {
-      if (!lastMsgByConv.has(m.conversation_id)) {
-        lastMsgByConv.set(m.conversation_id, { content: m.content, created_at: m.created_at, sender_id: m.sender_id });
-      }
+    for (const m of (lastMsgsRes.data as any[] | null) || []) {
+      lastMsgByConv.set(m.conversation_id, {
+        content: m.content,
+        created_at: m.created_at,
+        sender_id: m.sender_id,
+      });
     }
 
     // Fetch every relevant profile in one query
