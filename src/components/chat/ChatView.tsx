@@ -858,8 +858,50 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const visibleMessages = messages.filter(m => !deletedForMe.has(m.id));
 
+  const chatDecor = !isGroup && relationship ? chatBackgroundDecor[relationship] : undefined;
+  const decorPositions = [
+    { top: '8%',  left: '6%',  size: 44, dur: '7s', delay: '0s' },
+    { top: '22%', left: '78%', size: 32, dur: '8s', delay: '1.2s' },
+    { top: '44%', left: '18%', size: 28, dur: '9s', delay: '2s' },
+    { top: '58%', left: '68%', size: 40, dur: '7.5s', delay: '0.6s' },
+    { top: '76%', left: '12%', size: 30, dur: '8.5s', delay: '1.8s' },
+    { top: '88%', left: '82%', size: 36, dur: '9s', delay: '2.6s' },
+  ];
+
   return (
-    <div className={cn('flex h-full flex-col min-w-0 overflow-x-hidden', themeClass)} style={!isGroup ? { backgroundColor: 'hsl(var(--chat-bg))' } : undefined}>
+    <div
+      className={cn('relative flex h-full flex-col min-w-0 overflow-x-hidden', themeClass)}
+      style={!isGroup ? {
+        backgroundColor: 'hsl(var(--chat-bg))',
+        backgroundImage: chatDecor ? `var(${chatDecor.bgVar})` : undefined,
+      } : undefined}
+    >
+      {chatDecor && (
+        <div aria-hidden className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+          {decorPositions.map((p, i) => {
+            const Icon = chatDecor.microIcons[i % chatDecor.microIcons.length];
+            const isHeart = Icon.displayName === 'Heart' || (Icon as unknown as { name?: string }).name === 'Heart';
+            return (
+              <Icon
+                key={i}
+                className="absolute animate-pulse"
+                style={{
+                  top: p.top,
+                  left: p.left,
+                  width: p.size,
+                  height: p.size,
+                  opacity: 0.08,
+                  color: `hsl(var(${chatDecor.accentVar}))`,
+                  animationDuration: p.dur,
+                  animationDelay: p.delay,
+                }}
+                fill={isHeart ? 'currentColor' : 'none'}
+                strokeWidth={1.5}
+              />
+            );
+          })}
+        </div>
+      )}
       <ChatHeader
         isGroup={isGroup}
         groupName={groupName}
