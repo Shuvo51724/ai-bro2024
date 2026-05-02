@@ -3,8 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ArrowLeft, Users, User, Settings2, Bell, BellOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { safeFormat } from '@/lib/date-utils';
-import { relationshipThemeClass, relationshipLabels } from '@/lib/relationship-themes';
+import { relationshipLabels } from '@/lib/relationship-themes';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useNotificationPreferences } from '@/hooks/useNotificationPreferences';
 import { useToast } from '@/hooks/use-toast';
@@ -25,12 +24,16 @@ interface ChatHeaderProps {
   showRelSettings: boolean;
   onShowRelSettings: (show: boolean) => void;
   conversationId: string;
+  /** Unified online state (matches ✓✓ logic) for direct chats. */
+  recipientOnline?: boolean;
+  /** Pre-computed subtitle for direct chats: "Online" or "Last seen HH:mm" / "Offline". */
+  recipientStatusText?: string;
 }
 
 const ChatHeader = ({
   isGroup, groupName, otherUser, participants, isTyping, relationship,
   onBack, onViewProfile, onUpdateRelationship, showRelSettings, onShowRelSettings,
-  conversationId,
+  conversationId, recipientOnline, recipientStatusText,
 }: ChatHeaderProps) => {
   const onlineCount = participants.filter(p => p.is_online).length;
   const { isMuted, toggleMute } = useNotificationPreferences();
@@ -92,14 +95,14 @@ const ChatHeader = ({
                 {otherUser?.username?.charAt(0)?.toUpperCase() || '?'}
               </AvatarFallback>
             </Avatar>
-            {otherUser?.is_online && (
+            {recipientOnline && (
               <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-card bg-online" />
             )}
           </div>
           <div className="flex-1 min-w-0 cursor-pointer" onClick={() => onViewProfile(otherUser)}>
             <p className="font-medium text-sm text-foreground truncate">{otherUser?.username}</p>
             <p className="text-xs text-muted-foreground truncate">
-              {isTyping ? typingIndicator : otherUser?.is_online ? 'Online' : otherUser?.last_seen ? (safeFormat(otherUser.last_seen, 'HH:mm') ? `Last seen ${safeFormat(otherUser.last_seen, 'HH:mm')}` : 'Offline') : 'Offline'}
+              {isTyping ? typingIndicator : (recipientStatusText ?? 'Offline')}
             </p>
           </div>
 
