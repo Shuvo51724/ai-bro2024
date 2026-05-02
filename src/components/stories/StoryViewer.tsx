@@ -39,6 +39,18 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
   const isVideo = story?.media_type === 'video';
   const isOwner = story?.user_id === user?.id;
 
+  // Count unique users who either viewed or reacted (matches the Viewers sheet)
+  const fetchOwnerCount = async (storyId: string) => {
+    const [viewsRes, reactionsRes] = await Promise.all([
+      supabase.from('story_views').select('viewer_id').eq('story_id', storyId),
+      supabase.from('story_reactions').select('user_id').eq('story_id', storyId),
+    ]);
+    const ids = new Set<string>();
+    (viewsRes.data || []).forEach((v: any) => v?.viewer_id && ids.add(v.viewer_id));
+    (reactionsRes.data || []).forEach((r: any) => r?.user_id && ids.add(r.user_id));
+    setViewCount(ids.size);
+  };
+
   const handleDelete = async () => {
     if (!story || !isOwner) return;
     if (!confirm('Delete this story?')) return;
@@ -82,13 +94,9 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
         });
     }
 
-    // Get view count if owner
+    // Get merged audience count if owner (views ∪ reactions)
     if (story.user_id === user.id) {
-      supabase
-        .from('story_views')
-        .select('id', { count: 'exact', head: true })
-        .eq('story_id', story.id)
-        .then(({ count }) => setViewCount(count || 0));
+      fetchOwnerCount(story.id);
     } else {
       // Load my existing reaction for this story
       supabase
@@ -126,14 +134,12 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'story_views', filter: `story_id=eq.${story.id}` },
-        () => {
-          // Refetch authoritative count to avoid double counting
-          supabase
-            .from('story_views')
-            .select('id', { count: 'exact', head: true })
-            .eq('story_id', story.id)
-            .then(({ count }) => setViewCount(count || 0));
-        },
+        () => fetchOwnerCount(story.id),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'story_reactions', filter: `story_id=eq.${story.id}` },
+        () => fetchOwnerCount(story.id),
       )
       .subscribe();
     return () => { supabase.removeChannel(channel); };
