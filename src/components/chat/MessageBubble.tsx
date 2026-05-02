@@ -433,7 +433,11 @@ const MessageBubble = ({
                 {replyMessage.sender_id === userId ? 'You' : senderName}
               </p>
               <p className="opacity-80 break-words [overflow-wrap:anywhere] line-clamp-2">
-                {replyMessage.is_deleted ? 'This message was removed' : (replyMessage.content || `📎 ${replyMessage.message_type}`)}
+                {replyMessage.is_deleted
+                  ? 'This message was removed'
+                  : replyMessage.message_type === 'view_once_image'
+                    ? '👁 View once photo'
+                    : (replyMessage.content || `📎 ${replyMessage.message_type}`)}
               </p>
             </button>
           )}
