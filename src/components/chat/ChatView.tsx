@@ -665,6 +665,40 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     return () => clearInterval(id);
   }, []);
 
+  // Self-healing presence refetch: every 30s pull is_online/last_seen for the
+  // other participants so the header recovers if a postgres_changes UPDATE was
+  // missed (RLS reconnects, dropped sockets, background tabs, etc.).
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const refetch = async () => {
+      const otherIds = participantsRef.current
+        .map((p) => p.user_id)
+        .filter((id) => id !== user.id);
+      if (!otherIds.length) return;
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('user_id, is_online, last_seen')
+        .in('user_id', otherIds);
+      if (cancelled || error || !data) return;
+      const byId = new Map(data.map((r) => [r.user_id, r]));
+      setParticipants((prev) =>
+        prev.map((p) => {
+          const r = byId.get(p.user_id);
+          return r ? { ...p, is_online: r.is_online, last_seen: r.last_seen } : p;
+        }),
+      );
+      setOtherUser((prev) => {
+        if (!prev) return prev;
+        const r = byId.get(prev.user_id);
+        return r ? ({ ...prev, is_online: r.is_online, last_seen: r.last_seen } as typeof prev) : prev;
+      });
+    };
+    void refetch();
+    const id = setInterval(refetch, 30 * 1000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [conversationId, user]);
+
   // Any other participant currently online → drives WhatsApp-style double-check.
   // Treat a recent (< 90s) last_seen as online too — accounts for the heartbeat
   // gap so ticks update while the recipient is actively chatting.
@@ -692,6 +726,21 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       : false;
     if (otherUser.is_online || !recent) return otherUser;
     return { ...otherUser, is_online: true } as typeof otherUser;
+  }, [otherUser, nowTick]);
+
+  // Pre-compute the header subtitle from the same unified rule so dot + text
+  // always agree with the message ✓✓ logic.
+  const headerStatusText = useMemo(() => {
+    if (!otherUser) return 'Offline';
+    const RECENT_MS = 90 * 1000;
+    const ts = otherUser.last_seen ? Date.parse(otherUser.last_seen) : NaN;
+    const recent = Number.isFinite(ts) && nowTick - ts < RECENT_MS;
+    if (otherUser.is_online || recent) return 'Online';
+    if (Number.isFinite(ts)) {
+      const formatted = safeFormat(otherUser.last_seen, 'HH:mm');
+      return formatted ? `Last seen ${formatted}` : 'Offline';
+    }
+    return 'Offline';
   }, [otherUser, nowTick]);
 
   // Inferred-seen fallback: if another participant has sent a message after one
