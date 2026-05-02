@@ -1,0 +1,49 @@
+import { useFeed } from '@/hooks/useFeed';
+import PostCard from '@/components/feed/PostCard';
+import PostComposer from '@/components/feed/PostComposer';
+import { useAuth } from '@/contexts/AuthContext';
+import { Navigate } from 'react-router-dom';
+import AppShell from '@/components/layout/AppShell';
+
+const Feed = () => {
+  const { user, isLoading } = useAuth();
+  const { posts, loading } = useFeed();
+
+  if (isLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="h-10 w-10 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" />;
+
+  return (
+    <AppShell>
+      <main className="h-full overflow-y-auto">
+        <div className="mx-auto w-full max-w-xl px-3 sm:px-4 pt-4 pb-24">
+          <header className="flex items-center justify-between mb-4 pr-12">
+            <h1 className="text-2xl font-display font-semibold">Feed</h1>
+            <PostComposer />
+          </header>
+
+          {loading ? (
+            <div className="flex justify-center py-16">
+              <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            </div>
+          ) : posts.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">
+              <p className="text-sm">No posts yet. Share the first photo or reel!</p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {posts.map((p) => <PostCard key={p.id} post={p} />)}
+            </div>
+          )}
+        </div>
+      </main>
+    </AppShell>
+  );
+};
+
+export default Feed;
