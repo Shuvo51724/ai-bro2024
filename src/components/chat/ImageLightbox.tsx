@@ -1,7 +1,7 @@
 import { useState, useCallback, useEffect } from 'react';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Download, ExternalLink, Loader2, X } from 'lucide-react';
+import { Download, ExternalLink, Eye, Loader2, X } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { sanitizeUrl } from '@/lib/media-utils';
 import { useToast } from '@/hooks/use-toast';
@@ -12,6 +12,8 @@ interface ImageLightboxProps {
   fileName?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** When true: hide download/open-in-tab, disable right-click, show "View once" badge. */
+  oneTime?: boolean;
 }
 
 const guessFileName = (src: string, fallback?: string) => {
@@ -30,7 +32,7 @@ const guessFileName = (src: string, fallback?: string) => {
  * Uses fetch->blob to coerce the browser into actually downloading
  * cross-origin images instead of just navigating to them.
  */
-const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange }: ImageLightboxProps) => {
+const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange, oneTime = false }: ImageLightboxProps) => {
   const { toast } = useToast();
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
@@ -84,25 +86,29 @@ const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange }: Ima
       >
         {/* Action bar */}
         <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5">
-          <Button
-            size="icon"
-            variant="secondary"
-            className="h-9 w-9 rounded-full bg-background/80 backdrop-blur"
-            onClick={handleDownload}
-            disabled={downloading}
-            aria-label="Download image"
-          >
-            {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-          </Button>
-          <a
-            href={safeSrc}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-background/80 backdrop-blur text-foreground hover:bg-background"
-            aria-label="Open in new tab"
-          >
-            <ExternalLink className="h-4 w-4" />
-          </a>
+          {!oneTime && (
+            <>
+              <Button
+                size="icon"
+                variant="secondary"
+                className="h-9 w-9 rounded-full bg-background/80 backdrop-blur"
+                onClick={handleDownload}
+                disabled={downloading}
+                aria-label="Download image"
+              >
+                {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              </Button>
+              <a
+                href={safeSrc}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-background/80 backdrop-blur text-foreground hover:bg-background"
+                aria-label="Open in new tab"
+              >
+                <ExternalLink className="h-4 w-4" />
+              </a>
+            </>
+          )}
           <Button
             size="icon"
             variant="secondary"
@@ -113,6 +119,13 @@ const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange }: Ima
             <X className="h-4 w-4" />
           </Button>
         </div>
+
+        {oneTime && (
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 rounded-full bg-background/80 backdrop-blur px-3 py-1.5 text-xs font-medium">
+            <Eye className="h-3.5 w-3.5" />
+            View once
+          </div>
+        )}
 
         {/* Image */}
         <div className="flex h-full w-full items-center justify-center overflow-auto p-4">
@@ -138,6 +151,7 @@ const ImageLightbox = ({ src, alt = 'image', fileName, open, onOpenChange }: Ima
               onLoad={() => setLoaded(true)}
               onError={() => setErrored(true)}
               onClick={() => setZoomed((z) => !z)}
+              onContextMenu={(e) => { if (oneTime) e.preventDefault(); }}
               initial={{ opacity: 0 }}
               animate={{ opacity: loaded ? 1 : 0, scale: zoomed ? 2.5 : 1 }}
               transition={{ duration: 0.25, ease: 'easeOut' }}
