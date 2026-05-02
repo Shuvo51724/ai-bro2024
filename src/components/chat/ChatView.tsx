@@ -4,7 +4,8 @@ import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Send, Paperclip, X, Reply, Mic } from 'lucide-react';
+import { Send, Paperclip, X, Reply, Mic, Eye, Image as ImageIcon } from 'lucide-react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies } from '@/lib/relationship-themes';
 import { compressImage } from '@/lib/image-utils';
@@ -77,6 +78,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const viewOnceInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const participantsRef = useRef<ParticipantProfile[]>([]);
   const lastTypingSentRef = useRef(0);
@@ -117,7 +119,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     const oldest = messages[0];
     const { data, error } = await supabase
       .from('messages')
-      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted, view_once_opened, view_once_opened_at, view_once_expires_at')
       .eq('conversation_id', conversationId)
       .lt('created_at', oldest.created_at)
       .order('created_at', { ascending: false })
@@ -438,9 +440,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const sendMessage = async (
     content: string,
-    type: 'text' | 'image' | 'file' | 'audio' = 'text',
+    type: 'text' | 'image' | 'file' | 'audio' | 'view_once_image' = 'text',
     fileUrl?: string,
     fileName?: string,
+    extra?: { view_once_expires_at?: string },
   ) => {
     if (!user || (!content.trim() && type === 'text')) return;
 
@@ -478,8 +481,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         file_url: fileUrl,
         file_name: fileName,
         reply_to: replyId,
+        ...(extra?.view_once_expires_at ? { view_once_expires_at: extra.view_once_expires_at } : {}),
       })
-      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted, view_once_opened, view_once_opened_at, view_once_expires_at')
       .single();
 
     if (error) {
@@ -561,6 +565,34 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     } finally {
       setUploadProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleViewOnceUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    if (!file.type.startsWith('image/')) {
+      toast({ title: 'Only images are supported for view-once', variant: 'destructive' });
+      if (viewOnceInputRef.current) viewOnceInputRef.current.value = '';
+      return;
+    }
+    const uploadFile = await compressImage(file);
+    const path = `${user.id}/vo-${Date.now()}-${uploadFile.name}`;
+    setUploadProgress({ name: file.name, percent: 0 });
+    try {
+      const { publicUrl } = await uploadWithProgress(
+        'message-attachments',
+        path,
+        uploadFile,
+        (p) => setUploadProgress({ name: file.name, percent: p.percent })
+      );
+      const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      await sendMessage(file.name, 'view_once_image', publicUrl, file.name, { view_once_expires_at: expires });
+    } catch (err: any) {
+      toast({ title: 'Upload failed', description: err?.message || 'Unknown error', variant: 'destructive' });
+    } finally {
+      setUploadProgress(null);
+      if (viewOnceInputRef.current) viewOnceInputRef.current.value = '';
     }
   };
 
@@ -986,10 +1018,25 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             />
           ) : (
             <>
-              <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => fileInputRef.current?.click()}>
-                <Paperclip className="h-4 w-4" />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" aria-label="Attach">
+                    <Paperclip className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" side="top" className="w-52">
+                  <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
+                    <ImageIcon className="h-4 w-4 mr-2" />
+                    Photo or file
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => viewOnceInputRef.current?.click()}>
+                    <Eye className="h-4 w-4 mr-2" />
+                    View once photo
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
+              <input ref={viewOnceInputRef} type="file" accept="image/*" onChange={handleViewOnceUpload} className="hidden" />
               <Input
                 ref={inputRef}
                 placeholder={isGroup ? 'Type a message... Use @ to mention' : 'Type a message...'}

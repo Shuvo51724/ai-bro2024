@@ -292,6 +292,9 @@ export type Database = {
           sender_id: string
           status: Database["public"]["Enums"]["message_status"]
           updated_at: string
+          view_once_expires_at: string | null
+          view_once_opened: boolean
+          view_once_opened_at: string | null
         }
         Insert: {
           content?: string | null
@@ -307,6 +310,9 @@ export type Database = {
           sender_id: string
           status?: Database["public"]["Enums"]["message_status"]
           updated_at?: string
+          view_once_expires_at?: string | null
+          view_once_opened?: boolean
+          view_once_opened_at?: string | null
         }
         Update: {
           content?: string | null
@@ -322,6 +328,9 @@ export type Database = {
           sender_id?: string
           status?: Database["public"]["Enums"]["message_status"]
           updated_at?: string
+          view_once_expires_at?: string | null
+          view_once_opened?: boolean
+          view_once_opened_at?: string | null
         }
         Relationships: [
           {
@@ -545,12 +554,13 @@ export type Database = {
         Args: { _conversation_id: string; _user_id: string }
         Returns: boolean
       }
+      open_view_once_message: { Args: { _message_id: string }; Returns: Json }
     }
     Enums: {
       app_role: "user" | "admin"
       conversation_type: "direct" | "group"
       message_status: "sent" | "delivered" | "seen"
-      message_type: "text" | "image" | "file" | "audio"
+      message_type: "text" | "image" | "file" | "audio" | "view_once_image"
       relationship_type:
         | "friend"
         | "best_friend"
@@ -690,7 +700,7 @@ export const Constants = {
       app_role: ["user", "admin"],
       conversation_type: ["direct", "group"],
       message_status: ["sent", "delivered", "seen"],
-      message_type: ["text", "image", "file", "audio"],
+      message_type: ["text", "image", "file", "audio", "view_once_image"],
       relationship_type: [
         "friend",
         "best_friend",

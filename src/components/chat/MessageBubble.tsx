@@ -1,12 +1,14 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { safeFormat } from '@/lib/date-utils';
-import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
 import { memo, useState, useRef, useEffect } from 'react';
 import ReactionPicker from './ReactionPicker';
@@ -34,6 +36,9 @@ export interface ChatMessage {
   status: MessageStatus;
   reply_to: string | null;
   is_deleted: boolean;
+  view_once_opened?: boolean | null;
+  view_once_opened_at?: string | null;
+  view_once_expires_at?: string | null;
 }
 
 interface SeenByUser {
@@ -140,6 +145,12 @@ const MessageBubble = ({
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFired = useRef(false);
 
+  const { toast } = useToast();
+  const [voOpening, setVoOpening] = useState(false);
+  const [voUrl, setVoUrl] = useState<string | null>(null);
+  const [voLightboxOpen, setVoLightboxOpen] = useState(false);
+  const [voOpenedLocal, setVoOpenedLocal] = useState(false);
+
   const startLongPress = () => {
     longPressFired.current = false;
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
@@ -235,6 +246,86 @@ const MessageBubble = ({
           </span>
         </div>
       </Wrapper>
+    );
+  }
+
+  // View-once image — separate render path (self-contained card).
+  if (msg.message_type === 'view_once_image') {
+    const opened = !!msg.view_once_opened || voOpenedLocal;
+    const expired = !!msg.view_once_expires_at && new Date(msg.view_once_expires_at).getTime() < Date.now() && !opened;
+    const canOpen = !isMine && !opened && !expired;
+
+    let label = 'Photo · View once';
+    if (opened) label = isMine ? 'Opened' : 'Opened';
+    else if (expired) label = 'Expired';
+    else if (isMine) label = 'You sent · View once';
+
+    const handleOpen = async () => {
+      if (!canOpen || voOpening) return;
+      setVoOpening(true);
+      const { data, error } = await supabase.rpc('open_view_once_message', { _message_id: msg.id });
+      setVoOpening(false);
+      if (error) {
+        toast({ title: 'Could not open', description: error.message, variant: 'destructive' });
+        return;
+      }
+      const url = (data as any)?.file_url as string | undefined;
+      if (!url) {
+        toast({ title: 'Image unavailable', variant: 'destructive' });
+        setVoOpenedLocal(true);
+        return;
+      }
+      setVoUrl(url);
+      setVoLightboxOpen(true);
+    };
+
+    return (
+      <>
+        <Wrapper animate={animate} className={cn('flex w-full min-w-0', isMine ? 'justify-end' : 'justify-start')}>
+          <button
+            type="button"
+            disabled={!canOpen}
+            onClick={handleOpen}
+            className={cn(
+              'max-w-[85%] sm:max-w-[70%] min-w-0 w-fit rounded-2xl px-4 py-3 text-[14px] sm:text-sm flex items-center gap-3 transition-all',
+              isMine
+                ? 'bg-primary/15 text-foreground rounded-br-md'
+                : 'bg-secondary/70 text-foreground rounded-bl-md',
+              canOpen ? 'hover:bg-primary/20 cursor-pointer active:scale-[0.98]' : 'cursor-default opacity-80',
+            )}
+            aria-label={canOpen ? 'Open view-once photo' : label}
+          >
+            <span className={cn(
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-full',
+              opened || expired ? 'bg-muted text-muted-foreground' : 'bg-primary/25 text-primary',
+            )}>
+              {voOpening ? <Loader2 className="h-4 w-4 animate-spin" />
+                : opened || expired ? <EyeOff className="h-4 w-4" />
+                : <Eye className="h-4 w-4" />}
+            </span>
+            <span className="flex flex-col items-start min-w-0">
+              <span className="font-medium">{label}</span>
+              <span className="text-[10px] opacity-70">
+                {canOpen ? 'Tap to view once' : safeFormat(msg.created_at, 'HH:mm')}
+              </span>
+            </span>
+          </button>
+        </Wrapper>
+        {voUrl && (
+          <ImageLightbox
+            src={voUrl}
+            open={voLightboxOpen}
+            onOpenChange={(o) => {
+              setVoLightboxOpen(o);
+              if (!o) {
+                setVoUrl(null);
+                setVoOpenedLocal(true);
+              }
+            }}
+            oneTime
+          />
+        )}
+      </>
     );
   }
 
@@ -342,7 +433,11 @@ const MessageBubble = ({
                 {replyMessage.sender_id === userId ? 'You' : senderName}
               </p>
               <p className="opacity-80 break-words [overflow-wrap:anywhere] line-clamp-2">
-                {replyMessage.is_deleted ? 'This message was removed' : (replyMessage.content || `📎 ${replyMessage.message_type}`)}
+                {replyMessage.is_deleted
+                  ? 'This message was removed'
+                  : replyMessage.message_type === 'view_once_image'
+                    ? '👁 View once photo'
+                    : (replyMessage.content || `📎 ${replyMessage.message_type}`)}
               </p>
             </button>
           )}
