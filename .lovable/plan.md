@@ -1,49 +1,102 @@
-## Add View Once Image
+## Social upgrade — Stories, Posts feed, Notifications
 
-Let users send a photo that the recipient can open **only one time**. After it's viewed (or after 7 days), the image is gone — both the file in storage and the bubble preview.
+Turns the chat app into a light social network. Three pillars:
+1. **Story enhancements** — viewers list + reactions (currently views are recorded but never surfaced; reactions are sent as DMs).
+2. **Posts feed** — a Facebook-style feed where users upload photos or short reels with captions, and others can like/react and comment.
+3. **In-app notification center** — a bell icon with a realtime drop-down of likes, comments, story views, and existing message mentions.
 
-### User experience
+### Navigation
 
-1. In the chat input, the paperclip button becomes a small popover with two choices:
-   - **Photo or file** (current behavior)
-   - **View once photo** (new — image only)
-2. Sender picks an image → it uploads and sends as a special "view once" message.
-3. In the chat, the bubble shows a locked placeholder: a circular icon + label *"Photo · View once"* instead of a thumbnail. Sender side shows *"You sent a view once photo"* and stays locked too (no re-viewing).
-4. Recipient taps the bubble → fullscreen viewer opens the image once. On close, the bubble flips to *"Opened"* and the image URL is wiped from the database + the file is removed from storage.
-5. If never opened within 7 days, a scheduled cleanup wipes the file and marks the bubble as *"Expired"*.
+The app currently has a single `/` chat view. Adding a **bottom tab bar** (mobile) / **left rail** (desktop) with three tabs:
+- **Feed** (`/feed`) — new
+- **Chat** (`/`) — existing
+- **Profile** (`/me`) — light wrapper around existing profile
 
-### Technical changes
+Bell icon stays in the top-right of every screen.
 
-**Database (migration)**
-- Add `'view_once_image'` to the `message_type` enum.
-- Add columns to `messages`: `view_once_opened boolean default false`, `view_once_opened_at timestamptz`, `view_once_expires_at timestamptz`.
-- Add RLS-safe RPC `open_view_once_message(_message_id uuid)` (security definer) that:
-  - Verifies the caller is a conversation member and is **not** the sender.
-  - Returns the `file_url` once, then sets `view_once_opened = true`, `view_once_opened_at = now()`, clears `file_url`/`file_name`, and deletes the storage object.
-- Update `get_chat_bootstrap` to include the three new fields.
+---
 
-**Frontend**
-- `ChatView.tsx`:
-  - Replace the bare paperclip button with a small `DropdownMenu` (Paperclip → "Send file/photo", Eye → "View once photo").
-  - Add `handleViewOnceUpload` that compresses the image, uploads to `message-attachments`, and inserts a message with `message_type: 'view_once_image'` and `view_once_expires_at = now() + 7 days`.
-  - Extend `ChatMessage` select to include the new fields.
-- `MessageBubble.tsx`:
-  - Add a new render branch for `view_once_image`:
-    - If `is_deleted` or `view_once_opened` or expired → show "Opened" / "Expired" pill.
-    - Else if **mine** → locked placeholder labeled "View once photo · Sent".
-    - Else (recipient, unopened) → tappable locked placeholder. On click, call `open_view_once_message` RPC, then open `ImageLightbox` with the returned URL. After close, mark the local message as opened.
-- `ImageLightbox.tsx`: accept an optional `oneTime` flag to disable download/right-click and show a small "View once" badge (no functional bypass — the URL is already wiped server-side after the RPC).
+### 1. Story enhancements
 
-**Cleanup**
-- Extend the existing cleanup edge function (already used for story/attachment orphans) to also process `view_once_image` rows where `view_once_expires_at < now()` and `view_once_opened = false`: delete the storage file, clear `file_url`, set `view_once_opened = true` (so the bubble renders as Expired).
+**Viewers list (story owner only)**
+- In `StoryViewer.tsx`, when the current story is owned by you, show an "Eye + count" pill at the bottom (already exists — we'll make it tappable).
+- Tapping opens a bottom sheet listing viewers (avatar, username, viewed-at, and any reaction emoji they left).
 
-### Files to be edited
-- New migration (enum + columns + RPC)
-- `src/components/chat/ChatView.tsx`
-- `src/components/chat/MessageBubble.tsx`
-- `src/components/chat/ImageLightbox.tsx`
-- Existing cleanup edge function (extend with view-once sweep)
+**Story reactions**
+- New table `story_reactions (id, story_id, user_id, emoji, created_at)` with unique `(story_id, user_id)` so one reaction per viewer per story; tapping the same emoji again removes it.
+- A small emoji bar (❤️ 😂 😮 😢 👍) overlays the bottom of every non-owned story in `StoryViewer.tsx`, replacing the current "send DM emoji" behaviour.
+- Owner's viewers sheet shows each viewer's reaction inline.
 
-### Notes / limitations
-- True "view once" on the web is best-effort — a determined user can screenshot. The protections are: single-use signed access via RPC, immediate URL wipe + storage delete after view, no download button, and right-click disabled in the viewer. This matches WhatsApp/Instagram behavior.
-- Only **images** are supported in this first pass (matches the request).
+---
+
+### 2. Posts feed (`/feed`)
+
+**Schema (new tables)**
+- `posts (id, user_id, caption, media_url, media_type ['image'|'video'], duration_seconds, created_at, updated_at)` — single media item per post, video duration capped at 40s, file size capped at 10MB on the client.
+- `post_reactions (id, post_id, user_id, emoji, created_at)` — same shape as message_reactions; unique `(post_id, user_id)`.
+- `post_comments (id, post_id, user_id, content, created_at, updated_at)`.
+- New public storage bucket `post-media` (10MB limit enforced client-side).
+
+**RLS**
+- Posts are visible to all signed-in users (a public feed). Inserts/updates/deletes restricted to the author. Reactions and comments: any signed-in user can read & insert their own; only the comment author (or post author) can delete.
+- Reuse the existing `is_admin`-style admin override patterns where appropriate.
+
+**UI**
+- `pages/Feed.tsx` — vertical scrollable timeline of posts (most recent first).
+- `components/feed/PostCard.tsx` — avatar + username + timestamp, media (image or `<video controls>` for reels), caption, reaction bar (❤️ 😂 😮 😢 👍 with live counts), comment count, "Comment" button.
+- `components/feed/PostComposer.tsx` — fixed FAB ("+") opens a dialog: pick file → preview → caption textarea → post. Uses existing `compressImage` for photos. For videos: read duration via `<video>` metadata, reject if `>40s` or `>10MB`.
+- `components/feed/CommentsSheet.tsx` — bottom sheet listing comments + input box. Supabase realtime channel keeps reactions/comments live.
+
+**Limits & validation**
+- Client-side: image ≤10MB (compressed first), video ≤10MB and ≤40s.
+- Caption: max 500 chars (zod validation).
+
+---
+
+### 3. In-app notification center
+
+**Schema**
+- `notifications (id, user_id, type ['post_like'|'post_comment'|'story_view'|'story_reaction'|'message_mention'], actor_id, post_id?, comment_id?, story_id?, message_id?, conversation_id?, read boolean default false, created_at)`.
+- RLS: each user sees only their own notifications; can mark them read. Inserts done via DB triggers (security definer).
+
+**Triggers (server-side)**
+- After `INSERT` on `post_reactions` → notify post owner (skip if actor == owner).
+- After `INSERT` on `post_comments` → notify post owner.
+- After `INSERT` on `story_views` → notify story owner (deduped: only one notification per viewer per story).
+- After `INSERT` on `story_reactions` → notify story owner.
+
+**UI**
+- `components/notifications/NotificationBell.tsx` — bell icon + unread badge in top header (shown on every page).
+- `components/notifications/NotificationSheet.tsx` — drop-down/sheet listing recent notifications, grouped by day. Clicking a notification navigates to the relevant post / story / chat and marks it read.
+- Realtime: subscribe to `INSERT` on `notifications` filtered by `user_id`; combine with existing browser desktop-notification permissions so users are also pinged on the OS level if they've opted in.
+
+---
+
+### Files to be created / edited
+
+**New**
+- Migration: tables + RLS + triggers + storage bucket
+- `src/pages/Feed.tsx`
+- `src/components/feed/PostCard.tsx`
+- `src/components/feed/PostComposer.tsx`
+- `src/components/feed/CommentsSheet.tsx`
+- `src/components/feed/ReactionBar.tsx` (shared with stories)
+- `src/components/notifications/NotificationBell.tsx`
+- `src/components/notifications/NotificationSheet.tsx`
+- `src/components/stories/StoryViewersSheet.tsx`
+- `src/components/layout/AppShell.tsx` (top bar with bell + bottom/left tab nav)
+- `src/hooks/useFeed.ts` (paginated posts + realtime)
+- `src/hooks/useInAppNotifications.ts`
+
+**Edited**
+- `src/App.tsx` — register `/feed` route
+- `src/pages/Index.tsx` — wrap in AppShell
+- `src/components/stories/StoryViewer.tsx` — viewers sheet + reaction bar (replace current DM-send flow)
+- `src/components/stories/StoriesBar.tsx` — minor (no functional change expected)
+- `src/hooks/useGlobalMessageNotifications.ts` — also write a row into the new `notifications` table for mentions so they appear in the bell
+
+### Notes & limits
+
+- Videos are stored uncompressed (browsers can't easily transcode). The 10MB / 40s caps keep storage and bandwidth reasonable. A future iteration could add thumbnail generation via an edge function.
+- This is one large feature — implementation will land in two waves so each is independently functional: **Wave 1** = posts feed + notifications schema/triggers; **Wave 2** = story viewers/reactions + notification bell UI. Both share the new migration so it ships in one go.
+- All new tables get RLS from day one; nothing user-generated is publicly readable without auth.
