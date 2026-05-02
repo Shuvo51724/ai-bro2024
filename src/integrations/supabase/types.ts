@@ -472,6 +472,44 @@ export type Database = {
           },
         ]
       }
+      post_media: {
+        Row: {
+          created_at: string
+          duration_seconds: number | null
+          id: string
+          media_type: string
+          media_url: string
+          position: number
+          post_id: string
+        }
+        Insert: {
+          created_at?: string
+          duration_seconds?: number | null
+          id?: string
+          media_type: string
+          media_url: string
+          position?: number
+          post_id: string
+        }
+        Update: {
+          created_at?: string
+          duration_seconds?: number | null
+          id?: string
+          media_type?: string
+          media_url?: string
+          position?: number
+          post_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_media_post_id_fkey"
+            columns: ["post_id"]
+            isOneToOne: false
+            referencedRelation: "posts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       post_reactions: {
         Row: {
           created_at: string
@@ -509,6 +547,7 @@ export type Database = {
           caption: string | null
           created_at: string
           duration_seconds: number | null
+          edited_at: string | null
           id: string
           media_type: string
           media_url: string
@@ -519,6 +558,7 @@ export type Database = {
           caption?: string | null
           created_at?: string
           duration_seconds?: number | null
+          edited_at?: string | null
           id?: string
           media_type: string
           media_url: string
@@ -529,6 +569,7 @@ export type Database = {
           caption?: string | null
           created_at?: string
           duration_seconds?: number | null
+          edited_at?: string | null
           id?: string
           media_type?: string
           media_url?: string
