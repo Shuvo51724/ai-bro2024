@@ -118,7 +118,7 @@ const StoriesBar = () => {
             onClick={() => setViewingStory(group)}
             className="flex flex-col items-center gap-1 shrink-0"
           >
-            <div className="rounded-full p-0.5 bg-gradient-to-tr from-primary to-accent">
+            <div className="cv-story-ring rounded-full p-[2px]">
               <Avatar className="h-14 w-14 border-2 border-card">
                 <AvatarImage src={group.avatarUrl || ''} />
                 <AvatarFallback className="bg-secondary text-secondary-foreground text-sm">

@@ -103,7 +103,7 @@ const PostCard = ({ post, eager = false }: { post: FeedPost; eager?: boolean }) 
   );
 
   return (
-    <article className="rounded-2xl border border-border bg-card overflow-hidden">
+    <article className="rounded-2xl border border-border/70 bg-card overflow-hidden shadow-sm hover:shadow-md transition-shadow animate-fade-in">
       <header className="flex items-center gap-3 px-4 py-3">
         <Avatar className="h-9 w-9">
           <AvatarImage src={post.author?.avatar_url ?? ''} />
@@ -168,7 +168,7 @@ const PostCard = ({ post, eager = false }: { post: FeedPost; eager?: boolean }) 
         )}
       </div>
 
-      <div className="px-4 py-3 flex flex-col gap-2.5">
+      <div className="px-4 py-3 flex flex-col gap-2.5 border-t border-border/50">
         <ReactionBar
           reactions={post.reactions}
           myUserId={user?.id}

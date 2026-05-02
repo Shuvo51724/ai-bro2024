@@ -282,8 +282,8 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                   onSelectConversation(conv.id);
                 }}
                 className={cn(
-                  'flex w-full items-center gap-3 rounded-lg p-3 text-left transition-colors hover:bg-accent/50',
-                  activeConversation === conv.id && 'bg-accent'
+                  'flex w-full items-center gap-3 rounded-xl p-3 text-left transition-all hover:bg-muted/60',
+                  activeConversation === conv.id && 'bg-primary/15 text-foreground shadow-sm'
                 )}
               >
                 <div className="relative">

@@ -73,7 +73,7 @@ const Index = () => {
               <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10 mb-4">
                 <MessageCircle className="h-10 w-10 text-primary" />
               </div>
-              <h2 className="text-xl font-display font-semibold text-foreground mb-1">ChatVibe</h2>
+              <h2 className="text-2xl font-display font-bold text-foreground mb-1 tracking-tight">ChatVibe</h2>
               <p className="text-sm">Select a conversation or start a new one</p>
             </div>
           )}

@@ -2,92 +2,92 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap');
 
 @layer base {
   :root {
-    --background: 220 20% 97%;
-    --foreground: 220 20% 10%;
+    /* ChatVibe — Light (kept tuned to indigo system) */
+    --background: 210 40% 98%;
+    --foreground: 222 47% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 220 20% 10%;
+    --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 220 20% 10%;
-    --primary: 262 83% 58%;
+    --popover-foreground: 222 47% 11%;
+    --primary: 239 84% 67%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 220 14% 92%;
-    --secondary-foreground: 220 20% 10%;
-    --muted: 220 14% 95%;
-    --muted-foreground: 220 10% 46%;
-    --accent: 262 83% 95%;
-    --accent-foreground: 262 83% 30%;
+    --secondary: 215 25% 94%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 215 25% 94%;
+    --muted-foreground: 215 16% 47%;
+    --accent: 239 84% 95%;
+    --accent-foreground: 239 84% 40%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 100%;
-    --border: 220 14% 90%;
-    --input: 220 14% 90%;
-    --ring: 262 83% 58%;
-    --radius: 0.75rem;
+    --border: 215 25% 88%;
+    --input: 215 25% 88%;
+    --ring: 239 84% 67%;
+    --radius: 0.875rem;
 
     --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: 220 20% 10%;
-    --sidebar-primary: 262 83% 58%;
+    --sidebar-foreground: 222 47% 11%;
+    --sidebar-primary: 239 84% 67%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 262 83% 95%;
-    --sidebar-accent-foreground: 262 83% 30%;
-    --sidebar-border: 220 14% 92%;
-    --sidebar-ring: 262 83% 58%;
+    --sidebar-accent: 239 84% 95%;
+    --sidebar-accent-foreground: 239 84% 40%;
+    --sidebar-border: 215 25% 88%;
+    --sidebar-ring: 239 84% 67%;
 
-    /* Relationship theme tokens */
-    --chat-bg: 220 20% 97%;
-    --chat-bubble-sent: 262 83% 58%;
+    --chat-bg: 210 40% 98%;
+    --chat-bubble-sent: 239 84% 67%;
     --chat-bubble-sent-fg: 0 0% 100%;
-    --chat-bubble-received: 220 14% 92%;
-    --chat-bubble-received-fg: 220 20% 10%;
+    --chat-bubble-received: 215 25% 94%;
+    --chat-bubble-received-fg: 222 47% 11%;
 
-    /* Status colors */
     --online: 142 71% 45%;
-    --offline: 220 10% 60%;
-    --typing: 45 93% 47%;
+    --offline: 215 16% 47%;
+    --typing: 38 92% 50%;
   }
 
   .dark {
-    --background: 224 30% 8%;
-    --foreground: 210 20% 95%;
-    --card: 224 25% 12%;
-    --card-foreground: 210 20% 95%;
-    --popover: 224 25% 12%;
-    --popover-foreground: 210 20% 95%;
-    --primary: 262 83% 58%;
+    /* ChatVibe — Dark (primary brand surface) */
+    --background: 222 47% 11%;          /* #0f172a */
+    --foreground: 210 40% 96%;          /* #f1f5f9 */
+    --card: 217 33% 17%;                /* #1e293b */
+    --card-foreground: 210 40% 96%;
+    --popover: 217 33% 17%;
+    --popover-foreground: 210 40% 96%;
+    --primary: 239 84% 67%;             /* #6366f1 */
     --primary-foreground: 0 0% 100%;
-    --secondary: 224 20% 18%;
-    --secondary-foreground: 210 20% 95%;
-    --muted: 224 20% 16%;
-    --muted-foreground: 220 10% 55%;
-    --accent: 262 50% 20%;
-    --accent-foreground: 262 83% 80%;
-    --destructive: 0 62% 30%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 224 20% 18%;
-    --input: 224 20% 18%;
-    --ring: 262 83% 58%;
+    --secondary: 217 33% 17%;
+    --secondary-foreground: 210 40% 96%;
+    --muted: 217 33% 20%;
+    --muted-foreground: 215 20% 65%;    /* #94a3b8 */
+    --accent: 239 50% 25%;
+    --accent-foreground: 239 84% 80%;
+    --destructive: 0 84% 60%;           /* #ef4444 */
+    --destructive-foreground: 0 0% 100%;
+    --border: 215 25% 27%;              /* #334155 */
+    --input: 215 25% 27%;
+    --ring: 239 84% 67%;
 
-    --sidebar-background: 224 25% 10%;
-    --sidebar-foreground: 210 20% 95%;
-    --sidebar-primary: 262 83% 58%;
+    --sidebar-background: 217 33% 14%;
+    --sidebar-foreground: 210 40% 96%;
+    --sidebar-primary: 239 84% 67%;
     --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 262 50% 18%;
-    --sidebar-accent-foreground: 262 83% 80%;
-    --sidebar-border: 224 20% 16%;
-    --sidebar-ring: 262 83% 58%;
+    --sidebar-accent: 239 50% 22%;
+    --sidebar-accent-foreground: 239 84% 80%;
+    --sidebar-border: 215 25% 27%;
+    --sidebar-ring: 239 84% 67%;
 
-    --chat-bg: 224 30% 8%;
-    --chat-bubble-sent: 262 83% 58%;
+    --chat-bg: 222 47% 11%;
+    --chat-bubble-sent: 239 84% 67%;
     --chat-bubble-sent-fg: 0 0% 100%;
-    --chat-bubble-received: 224 25% 16%;
-    --chat-bubble-received-fg: 210 20% 95%;
+    --chat-bubble-received: 217 33% 17%;
+    --chat-bubble-received-fg: 210 40% 96%;
 
-    --online: 142 71% 45%;
-    --offline: 220 10% 40%;
-    --typing: 45 93% 47%;
+    --online: 142 71% 45%;              /* #22c55e */
+    --offline: 215 16% 47%;             /* #64748b */
+    --typing: 38 92% 50%;               /* #f59e0b */
   }
 
   /* Relationship themes - dark mode */
@@ -148,7 +148,8 @@
     font-family: 'Inter', sans-serif;
   }
   h1, h2, h3, h4, h5, h6 {
-    font-family: 'Space Grotesk', sans-serif;
+    font-family: 'Poppins', 'Inter', sans-serif;
+    letter-spacing: -0.01em;
   }
 }
 
@@ -165,5 +166,15 @@
   }
   .scrollbar-thin::-webkit-scrollbar-thumb:hover {
     @apply bg-muted-foreground/40;
+  }
+
+  /* ChatVibe story ring — gradient border for unviewed stories */
+  .cv-story-ring {
+    background: conic-gradient(from 180deg, #6366f1, #22c55e, #f59e0b, #6366f1);
+  }
+
+  /* Soft glass input look */
+  .cv-glass {
+    @apply bg-secondary/40 border border-border/60 backdrop-blur-sm;
   }
 }

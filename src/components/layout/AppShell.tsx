@@ -24,12 +24,12 @@ const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden bg-background">
       {/* Floating bell — top right, always visible */}
-      <div className="fixed top-2 right-3 z-50">
+      <div className="fixed top-2 right-3 z-50 rounded-full bg-card/60 backdrop-blur-md border border-border/40 shadow-sm">
         <NotificationBell />
       </div>
 
       {/* Desktop left rail */}
-      <nav className="hidden md:flex fixed left-0 top-0 bottom-0 z-40 w-14 flex-col items-center gap-2 border-r border-border bg-background/95 backdrop-blur py-3">
+      <nav className="hidden md:flex fixed left-0 top-0 bottom-0 z-40 w-14 flex-col items-center gap-2 border-r border-border/60 bg-card/70 backdrop-blur-md py-3">
         {tabs.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
@@ -37,10 +37,10 @@ const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
             end={end}
             className={({ isActive }) =>
               cn(
-                'flex h-11 w-11 flex-col items-center justify-center rounded-xl text-[10px] gap-0.5 transition-colors',
+                'flex h-11 w-11 flex-col items-center justify-center rounded-xl text-[10px] gap-0.5 transition-all',
                 isActive
-                  ? 'bg-primary/15 text-primary'
-                  : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+                  ? 'bg-primary/20 text-primary shadow-sm shadow-primary/20'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-muted/60',
               )
             }
             aria-label={label}
@@ -56,7 +56,7 @@ const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
 
       {/* Mobile bottom tabs */}
       {!hideMobileTabs && (
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 flex items-stretch border-t border-border bg-background/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 flex items-stretch border-t border-border/60 bg-card/85 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_-8px_rgba(99,102,241,0.25)]">
           {tabs.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
@@ -64,8 +64,8 @@ const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
               end={end}
               className={({ isActive }) =>
                 cn(
-                  'flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px]',
-                  isActive ? 'text-primary' : 'text-muted-foreground',
+                  'flex flex-1 flex-col items-center justify-center gap-0.5 py-2.5 text-[11px] transition-colors',
+                  isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
                 )
               }
             >
