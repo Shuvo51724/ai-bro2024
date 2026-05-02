@@ -15,6 +15,14 @@ import CreateGroupDialog from './CreateGroupDialog';
 import UserProfileSheet from './UserProfileSheet';
 import PinLockDialog from './PinLockDialog';
 import { useToast } from '@/hooks/use-toast';
+import {
+  relationshipIcon,
+  relationshipAccentVar,
+  relationshipShortLabel,
+} from '@/lib/relationship-themes';
+import type { Database } from '@/integrations/supabase/types';
+
+type RelationshipType = Database['public']['Enums']['relationship_type'];
 
 interface ConversationItem {
   id: string;
@@ -23,6 +31,7 @@ interface ConversationItem {
   avatarUrl?: string | null;
   isHidden?: boolean;
   isLocked?: boolean;
+  relationship?: RelationshipType;
   otherUser?: {
     user_id: string;
     username: string;
