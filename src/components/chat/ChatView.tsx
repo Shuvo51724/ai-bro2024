@@ -78,6 +78,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const viewOnceInputRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const participantsRef = useRef<ParticipantProfile[]>([]);
   const lastTypingSentRef = useRef(0);
