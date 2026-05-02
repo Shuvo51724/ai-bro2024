@@ -1018,10 +1018,25 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             />
           ) : (
             <>
-              <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => fileInputRef.current?.click()}>
-                <Paperclip className="h-4 w-4" />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" className="h-9 w-9 shrink-0" aria-label="Attach">
+                    <Paperclip className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" side="top" className="w-52">
+                  <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
+                    <ImageIcon className="h-4 w-4 mr-2" />
+                    Photo or file
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => viewOnceInputRef.current?.click()}>
+                    <Eye className="h-4 w-4 mr-2" />
+                    View once photo
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
+              <input ref={viewOnceInputRef} type="file" accept="image/*" onChange={handleViewOnceUpload} className="hidden" />
               <Input
                 ref={inputRef}
                 placeholder={isGroup ? 'Type a message... Use @ to mention' : 'Type a message...'}
