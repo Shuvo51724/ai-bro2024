@@ -213,7 +213,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   return (
     <div className="flex h-full flex-col border-r border-border bg-card">
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 p-3 sm:p-4 border-b border-border">
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2.5 sm:py-3 border-b border-border pr-12 md:pr-4">
         <div className="flex items-center gap-3 cursor-pointer min-w-0" onClick={() => setShowProfile(true)}>
           <Avatar className="h-10 w-10 shrink-0">
             <AvatarImage src={profile?.avatar_url || ''} />
@@ -243,7 +243,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
       </div>
 
       {/* Search + Hidden toggle */}
-      <div className="p-3 space-y-2">
+      <div className="px-3 sm:px-4 py-2.5 space-y-2">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -266,7 +266,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
 
       {/* Conversation items */}
       <ScrollArea className="flex-1 scrollbar-thin">
-        <div className="px-2">
+        <div className="px-2 pb-[calc(env(safe-area-inset-bottom)+72px)] md:pb-2">
           {filtered.map((conv) => (
             <div key={conv.id} className="group relative">
               <button

@@ -74,7 +74,7 @@ const StoriesBar = () => {
 
   return (
     <>
-      <div className="flex items-center gap-3 overflow-x-auto p-3 border-b border-border scrollbar-thin">
+      <div className="flex items-center gap-3 overflow-x-auto px-3 py-2.5 border-b border-border scrollbar-thin">
         {/* Your story button — opens viewer if you have stories, otherwise creates */}
         <div className="flex flex-col items-center gap-1 shrink-0">
           <div className="relative">

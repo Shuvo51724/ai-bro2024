@@ -24,7 +24,7 @@ const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden bg-background">
       {/* Floating bell — top right, always visible */}
-      <div className="fixed top-2 right-3 z-50 rounded-full bg-card/60 backdrop-blur-md border border-border/40 shadow-sm">
+      <div className="fixed top-[max(0.5rem,env(safe-area-inset-top))] right-3 z-50 rounded-full bg-card/70 backdrop-blur-md border border-border/40 shadow-sm">
         <NotificationBell />
       </div>
 

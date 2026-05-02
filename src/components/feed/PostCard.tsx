@@ -104,8 +104,8 @@ const PostCard = ({ post, eager = false }: { post: FeedPost; eager?: boolean }) 
 
   return (
     <article className="rounded-2xl border border-border/70 bg-card overflow-hidden shadow-sm hover:shadow-md transition-shadow animate-fade-in">
-      <header className="flex items-center gap-3 px-4 py-3">
-        <Avatar className="h-9 w-9">
+      <header className="flex items-center gap-2.5 px-3 sm:px-4 py-2.5 sm:py-3">
+        <Avatar className="h-9 w-9 shrink-0">
           <AvatarImage src={post.author?.avatar_url ?? ''} />
           <AvatarFallback>{(post.author?.username ?? '?').slice(0, 1).toUpperCase()}</AvatarFallback>
         </Avatar>
@@ -136,7 +136,7 @@ const PostCard = ({ post, eager = false }: { post: FeedPost; eager?: boolean }) 
       </header>
 
       {post.caption && (
-        <p className="px-4 pb-3 text-[15px] whitespace-pre-wrap break-words">{post.caption}</p>
+        <p className="px-3 sm:px-4 pb-2.5 sm:pb-3 text-[14px] sm:text-[15px] leading-relaxed whitespace-pre-wrap break-words">{post.caption}</p>
       )}
 
       <div className="bg-muted relative">
@@ -168,7 +168,7 @@ const PostCard = ({ post, eager = false }: { post: FeedPost; eager?: boolean }) 
         )}
       </div>
 
-      <div className="px-4 py-3 flex flex-col gap-2.5 border-t border-border/50">
+      <div className="px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col gap-2 border-t border-border/50">
         <ReactionBar
           reactions={post.reactions}
           myUserId={user?.id}
