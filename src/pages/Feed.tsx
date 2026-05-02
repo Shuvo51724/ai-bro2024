@@ -25,8 +25,11 @@ const Feed = () => {
     <AppShell>
       <main className="h-full overflow-y-auto">
         <div className="mx-auto w-full max-w-xl px-3 sm:px-4 pt-4 pb-24">
-          <header className="flex items-center justify-between mb-4 pr-12">
-            <h1 className="text-2xl font-display font-semibold">Feed</h1>
+          <header className="flex items-center justify-between mb-5 pr-12">
+            <div className="min-w-0">
+              <h1 className="text-2xl font-display font-bold tracking-tight bg-gradient-to-r from-primary to-foreground bg-clip-text text-transparent">ChatVibe Feed</h1>
+              <p className="text-xs text-muted-foreground mt-0.5">What's new with your circle</p>
+            </div>
             <Suspense fallback={null}>
               <PostComposer />
             </Suspense>
