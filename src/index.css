@@ -46,6 +46,16 @@
     --online: 142 71% 45%;
     --offline: 215 16% 47%;
     --typing: 38 92% 50%;
+
+    /* Relationship accents (shared between light & dark) */
+    --rel-friend: 217 91% 60%;
+    --rel-best-friend: 271 91% 65%;
+    --rel-brother: 199 89% 48%;
+    --rel-sister: 330 81% 70%;
+    --rel-girlfriend: 0 84% 65%;
+    --rel-boyfriend: 14 90% 60%;
+    --rel-husband: 43 96% 56%;
+    --rel-wife: 43 96% 56%;
   }
 
   .dark {
