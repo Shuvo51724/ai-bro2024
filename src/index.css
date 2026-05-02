@@ -56,6 +56,12 @@
     --rel-boyfriend: 14 90% 60%;
     --rel-husband: 43 96% 56%;
     --rel-wife: 43 96% 56%;
+
+    /* Relationship row decor gradients (alpha overlays — work in light/dark) */
+    --rel-romantic-bg: linear-gradient(135deg, hsl(340 90% 70% / 0.10), hsl(0 84% 65% / 0.07), hsl(280 70% 65% / 0.10));
+    --rel-romantic-bg-active: linear-gradient(135deg, hsl(340 90% 70% / 0.20), hsl(0 84% 65% / 0.14), hsl(280 70% 65% / 0.20));
+    --rel-royal-bg: linear-gradient(135deg, hsl(230 60% 35% / 0.14), hsl(270 60% 40% / 0.10), hsl(43 80% 50% / 0.10));
+    --rel-royal-bg-active: linear-gradient(135deg, hsl(230 60% 35% / 0.26), hsl(270 60% 40% / 0.18), hsl(43 80% 50% / 0.18));
   }
 
   .dark {
