@@ -1,0 +1,82 @@
+import { ReactNode } from 'react';
+import { NavLink } from 'react-router-dom';
+import { MessageCircle, Newspaper } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import NotificationBell from '@/components/notifications/NotificationBell';
+
+interface AppShellProps {
+  children: ReactNode;
+  /** When true on mobile, hide the bottom tabs (e.g. when an active chat is open). */
+  hideMobileTabs?: boolean;
+}
+
+const tabs = [
+  { to: '/', label: 'Chat', icon: MessageCircle, end: true },
+  { to: '/feed', label: 'Feed', icon: Newspaper, end: false },
+];
+
+/**
+ * Lightweight app shell: floating bell (top-right) on every screen, plus a
+ * slim bottom tab bar on mobile / left rail on desktop for switching between
+ * Chat and Feed. Keeps the existing page content untouched.
+ */
+const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
+  return (
+    <div className="relative h-[100dvh] w-full overflow-hidden bg-background">
+      {/* Floating bell — top right, always visible */}
+      <div className="fixed top-2 right-3 z-50">
+        <NotificationBell />
+      </div>
+
+      {/* Desktop left rail */}
+      <nav className="hidden md:flex fixed left-0 top-0 bottom-0 z-40 w-14 flex-col items-center gap-2 border-r border-border bg-background/95 backdrop-blur py-3">
+        {tabs.map(({ to, label, icon: Icon, end }) => (
+          <NavLink
+            key={to}
+            to={to}
+            end={end}
+            className={({ isActive }) =>
+              cn(
+                'flex h-11 w-11 flex-col items-center justify-center rounded-xl text-[10px] gap-0.5 transition-colors',
+                isActive
+                  ? 'bg-primary/15 text-primary'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-muted',
+              )
+            }
+            aria-label={label}
+          >
+            <Icon className="h-5 w-5" />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+      </nav>
+
+      {/* Page content */}
+      <div className="h-full md:pl-14">{children}</div>
+
+      {/* Mobile bottom tabs */}
+      {!hideMobileTabs && (
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 flex items-stretch border-t border-border bg-background/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
+          {tabs.map(({ to, label, icon: Icon, end }) => (
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              className={({ isActive }) =>
+                cn(
+                  'flex flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[11px]',
+                  isActive ? 'text-primary' : 'text-muted-foreground',
+                )
+              }
+            >
+              <Icon className="h-5 w-5" />
+              <span>{label}</span>
+            </NavLink>
+          ))}
+        </nav>
+      )}
+    </div>
+  );
+};
+
+export default AppShell;
