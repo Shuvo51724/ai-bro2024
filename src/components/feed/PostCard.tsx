@@ -27,7 +27,22 @@ const safeAgo = (iso: string) => {
   try { return formatDistanceToNow(new Date(iso), { addSuffix: true }); } catch { return ''; }
 };
 
-const PostCard = ({ post }: { post: FeedPost }) => {
+/** Build a width-limited Supabase storage URL for images so we don't ship full originals. */
+const transformedImageUrl = (url: string, width = 800) => {
+  if (!url) return url;
+  const marker = '/storage/v1/object/public/';
+  const idx = url.indexOf(marker);
+  if (idx === -1) return url;
+  const path = url.slice(idx + marker.length); // "<bucket>/<key>"
+  const slash = path.indexOf('/');
+  if (slash === -1) return url;
+  const bucket = path.slice(0, slash);
+  const key = path.slice(slash + 1);
+  const base = url.slice(0, idx);
+  return `${base}/storage/v1/render/image/public/${bucket}/${key}?width=${width}&quality=75&resize=contain`;
+};
+
+const PostCard = ({ post, eager = false }: { post: FeedPost; eager?: boolean }) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const [commentsOpen, setCommentsOpen] = useState(false);
@@ -66,9 +81,14 @@ const PostCard = ({ post }: { post: FeedPost }) => {
   const renderMediaItem = (m: { url: string; type: 'image' | 'video' }, i: number) => (
     m.type === 'image' ? (
       <img
-        src={m.url}
+        src={transformedImageUrl(m.url, 800)}
         alt={post.caption ?? `Post image ${i + 1}`}
-        loading="lazy"
+        loading={eager && i === 0 ? 'eager' : 'lazy'}
+        decoding="async"
+        // @ts-expect-error fetchpriority is valid HTML, not yet in TS DOM lib
+        fetchpriority={eager && i === 0 ? 'high' : 'auto'}
+        width={800}
+        height={1000}
         className="w-full max-h-[80vh] object-contain bg-black/40"
       />
     ) : (
