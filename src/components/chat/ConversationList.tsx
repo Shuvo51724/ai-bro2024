@@ -74,7 +74,10 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
 
     // Single round-trip via SECURITY DEFINER RPC. This replaces ~5 separate
     // queries and works the same in preview, localhost, and self-hosting.
-    const { data, error } = await supabase.rpc('get_conversation_summaries' as any);
+    const [{ data, error }, contactsRes] = await Promise.all([
+      supabase.rpc('get_conversation_summaries' as any),
+      supabase.from('contacts').select('contact_id, relationship').eq('user_id', user.id),
+    ]);
     if (error) {
       console.error('[chat-list] bootstrap failed', error);
       toast({
@@ -83,6 +86,10 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         variant: 'destructive',
       });
       return;
+    }
+    const nextRelMap: Record<string, RelationshipType> = {};
+    for (const row of (contactsRes.data as any[] | null) || []) {
+      nextRelMap[row.contact_id] = row.relationship as RelationshipType;
     }
     const rows = (data as any[]) || [];
     const items: ConversationItem[] = [];
@@ -103,10 +110,13 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
           lastMessage: row.last_message || undefined,
         });
       } else if (others.length) {
+        const partner = others[0];
+        const rel = (partner && nextRelMap[partner.user_id]) || 'friend';
         items.push({
           id: row.id,
           type: 'direct',
-          otherUser: others[0],
+          otherUser: partner,
+          relationship: rel,
           isHidden: !!row.is_hidden,
           isLocked: !!row.is_locked,
           lastMessage: row.last_message || undefined,
@@ -151,10 +161,30 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     // Self-healing periodic refetch so presence dots recover from missed events.
     const refresh = setInterval(fetchConversations, 45 * 1000);
 
+    // Live-update relationship chip when user changes a relationship in ChatView.
+    const contactsChannel = supabase
+      .channel('conversations-contacts')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'contacts', filter: `user_id=eq.${user!.id}` },
+        (payload) => {
+          const row = (payload.new || payload.old) as { contact_id: string } | null;
+          if (!row?.contact_id) return;
+          const newRel = (payload.new as any)?.relationship as RelationshipType | undefined;
+          setConversations((prev) => prev.map((c) =>
+            c.type === 'direct' && c.otherUser?.user_id === row.contact_id
+              ? { ...c, relationship: newRel ?? 'friend' }
+              : c,
+          ));
+        },
+      )
+      .subscribe();
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
       supabase.removeChannel(presenceChannel);
+      supabase.removeChannel(contactsChannel);
       clearInterval(refresh);
     };
   }, [user, fetchConversations]);
