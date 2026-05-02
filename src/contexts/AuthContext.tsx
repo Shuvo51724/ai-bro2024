@@ -137,25 +137,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const userId = user.id;
     let cancelled = false;
 
-    const setOnline = () => {
-      void supabase
+    const setOnline = async () => {
+      const { error } = await supabase
         .from('profiles')
         .update({ is_online: true, last_seen: new Date().toISOString() })
         .eq('user_id', userId);
+      if (error) {
+        logDebug('error', 'AuthContext.presence',
+          `setOnline failed: ${error.message}`, { code: (error as any)?.code });
+      } else {
+        logDebug('auth', 'AuthContext.presence', 'setOnline ok');
+      }
     };
     const setOffline = () => {
+      // Fire-and-forget on unload (sendBeacon-like best effort).
       void supabase
         .from('profiles')
         .update({ is_online: false, last_seen: new Date().toISOString() })
         .eq('user_id', userId);
     };
 
-    // Heartbeat while the tab is visible so other clients see ✓✓ in near real time.
-    const HEARTBEAT_MS = 30 * 1000;
+    // Heartbeat while the tab is visible so other clients see Online in near real time.
+    const HEARTBEAT_MS = 25 * 1000;
     const tick = () => {
       if (cancelled) return;
       if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        setOnline();
+        void setOnline();
       }
     };
     tick();
@@ -165,7 +172,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
-        setOnline();
+        void setOnline();
       } else {
         // Don't flip offline immediately — brief tab switches shouldn't make
         // peers see "Last seen". Wait 60s; pagehide/beforeunload still flip
@@ -177,15 +184,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }, 60 * 1000);
       }
     };
+    const handleFocus = () => { void setOnline(); };
 
     window.addEventListener('beforeunload', setOffline);
     window.addEventListener('pagehide', setOffline);
+    window.addEventListener('focus', handleFocus);
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
       cancelled = true;
       window.removeEventListener('beforeunload', setOffline);
       window.removeEventListener('pagehide', setOffline);
+      window.removeEventListener('focus', handleFocus);
       document.removeEventListener('visibilitychange', handleVisibility);
       clearInterval(interval);
       if (hideTimer) clearTimeout(hideTimer);
