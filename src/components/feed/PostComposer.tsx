@@ -12,6 +12,14 @@ import { Progress } from '@/components/ui/progress';
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_VIDEO_SECONDS = 40;
+const MAX_ITEMS = 10;
+
+interface MediaItem {
+  file: File;
+  previewUrl: string;
+  mediaType: 'image' | 'video';
+  duration: number | null;
+}
 
 const readVideoDuration = (file: File): Promise<number> =>
   new Promise((resolve, reject) => {
@@ -27,67 +35,105 @@ const PostComposer = ({ onPosted }: { onPosted?: () => void }) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
-  const [file, setFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null);
+  const [items, setItems] = useState<MediaItem[]>([]);
   const [caption, setCaption] = useState('');
   const [progress, setProgress] = useState<number | null>(null);
-  const [duration, setDuration] = useState<number | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setFile(null); setPreviewUrl(null); setMediaType(null); setCaption(''); setProgress(null); setDuration(null);
+    items.forEach((i) => URL.revokeObjectURL(i.previewUrl));
+    setItems([]); setCaption(''); setProgress(null);
   };
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    const isImg = f.type.startsWith('image/');
-    const isVid = f.type.startsWith('video/');
-    if (!isImg && !isVid) { toast({ title: 'Pick an image or short video', variant: 'destructive' }); return; }
-    if (isVid) {
-      if (f.size > MAX_BYTES) { toast({ title: 'Video too large', description: 'Max 10MB.', variant: 'destructive' }); return; }
-      try {
-        const dur = await readVideoDuration(f);
-        if (dur > MAX_VIDEO_SECONDS) {
-          toast({ title: 'Video too long', description: `Max ${MAX_VIDEO_SECONDS}s.`, variant: 'destructive' });
-          return;
-        }
-        setDuration(Math.round(dur));
-      } catch {
-        toast({ title: 'Could not read video', variant: 'destructive' }); return;
+  const addFiles = async (files: FileList | null, kind: 'image' | 'video') => {
+    if (!files) return;
+    const next: MediaItem[] = [...items];
+    for (const f of Array.from(files)) {
+      if (next.length >= MAX_ITEMS) {
+        toast({ title: `Max ${MAX_ITEMS} items per post`, variant: 'destructive' });
+        break;
       }
+      const isImg = f.type.startsWith('image/');
+      const isVid = f.type.startsWith('video/');
+      if (kind === 'image' && !isImg) { toast({ title: 'Pick an image', variant: 'destructive' }); continue; }
+      if (kind === 'video' && !isVid) { toast({ title: 'Pick a video', variant: 'destructive' }); continue; }
+      let duration: number | null = null;
+      if (isVid) {
+        if (f.size > MAX_BYTES) { toast({ title: 'Video too large', description: 'Max 10MB.', variant: 'destructive' }); continue; }
+        try {
+          const dur = await readVideoDuration(f);
+          if (dur > MAX_VIDEO_SECONDS) {
+            toast({ title: 'Video too long', description: `Max ${MAX_VIDEO_SECONDS}s.`, variant: 'destructive' });
+            continue;
+          }
+          duration = Math.round(dur);
+        } catch {
+          toast({ title: 'Could not read video', variant: 'destructive' });
+          continue;
+        }
+      }
+      next.push({
+        file: f,
+        previewUrl: URL.createObjectURL(f),
+        mediaType: isImg ? 'image' : 'video',
+        duration,
+      });
     }
-    setFile(f);
-    setMediaType(isImg ? 'image' : 'video');
-    setPreviewUrl(URL.createObjectURL(f));
+    setItems(next);
+  };
+
+  const removeAt = (idx: number) => {
+    URL.revokeObjectURL(items[idx].previewUrl);
+    setItems(items.filter((_, i) => i !== idx));
   };
 
   const submit = async () => {
-    if (!user || !file || !mediaType) return;
+    if (!user || items.length === 0) return;
     if (caption.length > 500) { toast({ title: 'Caption too long (max 500)', variant: 'destructive' }); return; }
-    let upload: File | Blob = file;
-    if (mediaType === 'image') {
-      try { upload = await compressImage(file); } catch { /* fallback to original */ }
-      if ((upload as Blob).size > MAX_BYTES) { toast({ title: 'Image too large after compression (max 10MB)', variant: 'destructive' }); return; }
-    }
-    const ext = mediaType === 'image' ? 'webp' : (file.name.split('.').pop() || 'mp4');
-    const path = `${user.id}/${Date.now()}.${ext}`;
+
     setProgress(0);
     try {
-      const { publicUrl } = await uploadWithProgress(
-        'post-media', path, upload,
-        (p) => setProgress(p.percent),
-      );
-      const { error } = await supabase.from('posts').insert({
+      // Upload all files first
+      const uploaded: { url: string; type: 'image' | 'video'; duration: number | null }[] = [];
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        let upload: File | Blob = item.file;
+        if (item.mediaType === 'image') {
+          try { upload = await compressImage(item.file); } catch { /* fallback */ }
+          if ((upload as Blob).size > MAX_BYTES) throw new Error('Image too large after compression (max 10MB)');
+        }
+        const ext = item.mediaType === 'image' ? 'webp' : (item.file.name.split('.').pop() || 'mp4');
+        const path = `${user.id}/${Date.now()}-${i}.${ext}`;
+        const { publicUrl } = await uploadWithProgress(
+          'post-media', path, upload,
+          (p) => setProgress(Math.round(((i + p.percent / 100) / items.length) * 100)),
+        );
+        uploaded.push({ url: publicUrl, type: item.mediaType, duration: item.duration });
+      }
+
+      // Create post (set first item as legacy fields too)
+      const first = uploaded[0];
+      const { data: postRow, error: postErr } = await supabase.from('posts').insert({
         user_id: user.id,
         caption: caption.trim() || null,
-        media_url: publicUrl,
-        media_type: mediaType,
-        duration_seconds: duration,
-      });
-      if (error) throw error;
+        media_url: first.url,
+        media_type: first.type,
+        duration_seconds: first.duration,
+      }).select('id').single();
+      if (postErr) throw postErr;
+
+      // Insert all media rows
+      const mediaRows = uploaded.map((u, idx) => ({
+        post_id: postRow.id,
+        media_url: u.url,
+        media_type: u.type,
+        duration_seconds: u.duration,
+        position: idx,
+      }));
+      const { error: mediaErr } = await supabase.from('post_media').insert(mediaRows);
+      if (mediaErr) throw mediaErr;
+
       toast({ title: 'Posted!' });
       setOpen(false);
       reset();
@@ -98,6 +144,9 @@ const PostComposer = ({ onPosted }: { onPosted?: () => void }) => {
       setProgress(null);
     }
   };
+
+  const canAddMore = items.length < MAX_ITEMS;
+  const hasVideo = items.some((i) => i.mediaType === 'video');
 
   return (
     <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) reset(); }}>
@@ -110,30 +159,50 @@ const PostComposer = ({ onPosted }: { onPosted?: () => void }) => {
           <Plus className="h-6 w-6" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader><DialogTitle>New post</DialogTitle></DialogHeader>
 
-        {!file ? (
+        {items.length === 0 ? (
           <div className="grid grid-cols-2 gap-3 py-4">
-            <Button variant="outline" className="h-24 flex-col gap-2" onClick={() => { if (inputRef.current) { inputRef.current.accept = 'image/*'; inputRef.current.click(); } }}>
-              <ImageIcon className="h-6 w-6" /> Photo
+            <Button variant="outline" className="h-24 flex-col gap-2" onClick={() => photoInputRef.current?.click()}>
+              <ImageIcon className="h-6 w-6" /> Photos
+              <span className="text-[10px] opacity-70">up to {MAX_ITEMS}</span>
             </Button>
-            <Button variant="outline" className="h-24 flex-col gap-2" onClick={() => { if (inputRef.current) { inputRef.current.accept = 'video/*'; inputRef.current.click(); } }}>
+            <Button variant="outline" className="h-24 flex-col gap-2" onClick={() => videoInputRef.current?.click()}>
               <VideoIcon className="h-6 w-6" /> Reel <span className="text-[10px] opacity-70">≤40s · 10MB</span>
             </Button>
-            <input ref={inputRef} type="file" className="hidden" onChange={handleFile} />
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="relative rounded-lg overflow-hidden bg-black">
-              {mediaType === 'image' ? (
-                <img src={previewUrl!} alt="preview" className="w-full max-h-[50vh] object-contain" />
-              ) : (
-                <video src={previewUrl!} controls className="w-full max-h-[50vh]" />
+            <div className="flex gap-2 overflow-x-auto pb-2">
+              {items.map((it, idx) => (
+                <div key={idx} className="relative h-24 w-24 shrink-0 rounded-lg overflow-hidden bg-black">
+                  {it.mediaType === 'image' ? (
+                    <img src={it.previewUrl} alt={`item ${idx + 1}`} className="h-full w-full object-cover" />
+                  ) : (
+                    <video src={it.previewUrl} className="h-full w-full object-cover" muted />
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => removeAt(idx)}
+                    className="absolute top-1 right-1 h-5 w-5 rounded-full bg-black/70 text-white grid place-items-center"
+                    aria-label="Remove"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                  <span className="absolute bottom-1 left-1 text-[10px] px-1 rounded bg-black/60 text-white">{idx + 1}</span>
+                </div>
+              ))}
+              {canAddMore && !hasVideo && (
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="h-24 w-24 shrink-0 rounded-lg border border-dashed border-border grid place-items-center text-muted-foreground hover:text-foreground"
+                  aria-label="Add more"
+                >
+                  <Plus className="h-5 w-5" />
+                </button>
               )}
-              <Button size="icon" variant="secondary" className="absolute top-2 right-2 h-8 w-8 rounded-full" onClick={reset} aria-label="Remove">
-                <X className="h-4 w-4" />
-              </Button>
             </div>
             <Textarea
               value={caption}
@@ -150,6 +219,11 @@ const PostComposer = ({ onPosted }: { onPosted?: () => void }) => {
             </div>
           </div>
         )}
+
+        <input ref={photoInputRef} type="file" accept="image/*" multiple className="hidden"
+          onChange={(e) => { addFiles(e.target.files, 'image'); e.target.value = ''; }} />
+        <input ref={videoInputRef} type="file" accept="video/*" className="hidden"
+          onChange={(e) => { addFiles(e.target.files, 'video'); e.target.value = ''; }} />
       </DialogContent>
     </Dialog>
   );
