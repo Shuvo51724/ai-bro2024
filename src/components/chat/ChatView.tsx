@@ -19,6 +19,7 @@ import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
 import { useMessageReactions } from '@/hooks/useMessageReactions';
 import { logDebug } from '@/lib/debug-bus';
+import { safeFormat } from '@/lib/date-utils';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -382,11 +383,6 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   // Realtime: keep recipient online status fresh so WhatsApp-style ticks update live.
   useEffect(() => {
     if (!user) return;
-    const otherIds = participants
-      .map((p) => p.user_id)
-      .filter((id) => id !== user.id);
-    if (!otherIds.length) return;
-
     const channel = supabase
       .channel(`presence-${conversationId}`)
       .on(
@@ -394,7 +390,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         { event: 'UPDATE', schema: 'public', table: 'profiles' },
         (payload) => {
           const row = payload.new as { user_id: string; is_online: boolean | null; last_seen: string | null };
-          if (!otherIds.includes(row.user_id)) return;
+          const currentOtherIds = participantsRef.current
+            .map((p) => p.user_id)
+            .filter((id) => id !== user.id);
+          if (!currentOtherIds.includes(row.user_id)) return;
           setParticipants((prev) =>
             prev.map((p) =>
               p.user_id === row.user_id
@@ -411,7 +410,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       )
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [conversationId, user, participants]);
+  }, [conversationId, user]);
 
     // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
   useEffect(() => {
