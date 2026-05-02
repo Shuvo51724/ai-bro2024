@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { ArrowLeft, Users, User, Settings2, Bell, BellOff } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { relationshipLabels } from '@/lib/relationship-themes';
+import { relationshipLabels, relationshipEmojis } from '@/lib/relationship-themes';
 import type { Tables, Database } from '@/integrations/supabase/types';
 import { useNotificationPreferences } from '@/hooks/useNotificationPreferences';
 import { useToast } from '@/hooks/use-toast';
@@ -101,9 +101,20 @@ const ChatHeader = ({
           </div>
           <div className="flex-1 min-w-0 cursor-pointer" onClick={() => onViewProfile(otherUser)}>
             <p className="font-medium text-sm text-foreground truncate">{otherUser?.username}</p>
-            <p className="text-xs text-muted-foreground truncate">
-              {isTyping ? typingIndicator : (recipientStatusText ?? 'Offline')}
-            </p>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <p className="text-xs text-muted-foreground truncate">
+                {isTyping ? typingIndicator : (recipientStatusText ?? 'Offline')}
+              </p>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onShowRelSettings(true); }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/25 transition-colors"
+                title="Change relationship"
+              >
+                <span aria-hidden>{relationshipEmojis[relationship][0]}</span>
+                <span className="truncate max-w-[90px]">{relationshipLabels[relationship]}</span>
+              </button>
+            </div>
           </div>
 
           <Button variant="ghost" size="icon" className="h-8 w-8 hidden sm:inline-flex shrink-0" onClick={() => onViewProfile(otherUser)}>
