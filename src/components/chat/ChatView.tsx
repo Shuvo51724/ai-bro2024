@@ -440,9 +440,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const sendMessage = async (
     content: string,
-    type: 'text' | 'image' | 'file' | 'audio' = 'text',
+    type: 'text' | 'image' | 'file' | 'audio' | 'view_once_image' = 'text',
     fileUrl?: string,
     fileName?: string,
+    extra?: { view_once_expires_at?: string },
   ) => {
     if (!user || (!content.trim() && type === 'text')) return;
 
@@ -480,8 +481,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         file_url: fileUrl,
         file_name: fileName,
         reply_to: replyId,
+        ...(extra?.view_once_expires_at ? { view_once_expires_at: extra.view_once_expires_at } : {}),
       })
-      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted')
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted, view_once_opened, view_once_opened_at, view_once_expires_at')
       .single();
 
     if (error) {
