@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import type { Tables } from '@/integrations/supabase/types';
 import LazyImage from '@/components/ui/LazyImage';
 import { formatDuration } from '@/components/chat/MessageBubble';
+import StoryViewersSheet from './StoryViewersSheet';
 
 type Story = Tables<'stories'>;
 
@@ -31,6 +32,8 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [isPaused, setIsPaused] = useState(false);
   const [reacting, setReacting] = useState(false);
+  const [viewersOpen, setViewersOpen] = useState(false);
+  const [myReaction, setMyReaction] = useState<string | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const story = group.stories[currentIndex];
   const isVideo = story?.media_type === 'video';
@@ -48,40 +51,15 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
     if (!user || !story || isOwner || reacting) return;
     setReacting(true);
     try {
-      // Find or create the direct conversation with the story owner
-      const { data: myParts } = await supabase
-        .from('conversation_participants')
-        .select('conversation_id')
-        .eq('user_id', user.id);
-      const myIds = (myParts || []).map(p => p.conversation_id);
-      let convoId: string | null = null;
-      if (myIds.length) {
-        const { data: shared } = await supabase
-          .from('conversation_participants')
-          .select('conversation_id, conversations!inner(type)')
-          .eq('user_id', story.user_id)
-          .in('conversation_id', myIds);
-        const direct = (shared || []).find((r: any) => r.conversations?.type === 'direct');
-        if (direct) convoId = direct.conversation_id;
-      }
-      if (!convoId) {
-        const { data: newConv } = await supabase
-          .from('conversations').insert({ type: 'direct' }).select('id').single();
-        if (newConv) {
-          convoId = newConv.id;
-          await supabase.from('conversation_participants').insert([
-            { conversation_id: convoId, user_id: user.id },
-            { conversation_id: convoId, user_id: story.user_id },
-          ]);
-        }
-      }
-      if (convoId) {
-        await supabase.from('messages').insert({
-          conversation_id: convoId,
-          sender_id: user.id,
-          content: `Reacted ${emoji} to your story`,
-          message_type: 'text' as any,
-        });
+      if (myReaction === emoji) {
+        await supabase.from('story_reactions').delete().eq('story_id', story.id).eq('user_id', user.id);
+        setMyReaction(null);
+      } else if (myReaction) {
+        await supabase.from('story_reactions').update({ emoji }).eq('story_id', story.id).eq('user_id', user.id);
+        setMyReaction(emoji);
+      } else {
+        await supabase.from('story_reactions').insert({ story_id: story.id, user_id: user.id, emoji });
+        setMyReaction(emoji);
       }
     } finally {
       setReacting(false);
@@ -104,6 +82,15 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
         .select('id', { count: 'exact' })
         .eq('story_id', story.id)
         .then(({ count }) => setViewCount(count || 0));
+    } else {
+      // Load my existing reaction for this story
+      supabase
+        .from('story_reactions')
+        .select('emoji')
+        .eq('story_id', story.id)
+        .eq('user_id', user.id)
+        .maybeSingle()
+        .then(({ data }) => setMyReaction((data as any)?.emoji ?? null));
     }
 
     // Reset per-story state
@@ -272,10 +259,13 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
         {/* Owner: view count + delete */}
         {isOwner && (
           <div className="absolute bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-full bg-background/70 px-3 py-1.5 backdrop-blur-sm">
+            <button
+              onClick={() => setViewersOpen(true)}
+              className="flex items-center gap-1.5 rounded-full bg-background/70 px-3 py-1.5 backdrop-blur-sm hover:bg-background/90"
+            >
               <Eye className="h-4 w-4 text-muted-foreground" />
               <span className="text-sm text-muted-foreground">{viewCount}</span>
-            </div>
+            </button>
             <button
               onClick={handleDelete}
               className="flex items-center gap-1 rounded-full bg-destructive/90 px-3 py-1.5 text-xs text-destructive-foreground hover:bg-destructive"
@@ -293,7 +283,7 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
                 key={emoji}
                 onClick={() => sendReaction(emoji)}
                 disabled={reacting}
-                className="text-xl px-1.5 py-0.5 rounded-full hover:bg-foreground/10 active:scale-90 transition-transform disabled:opacity-50"
+                className={`text-xl px-1.5 py-0.5 rounded-full hover:bg-foreground/10 active:scale-90 transition-transform disabled:opacity-50 ${myReaction === emoji ? 'bg-primary/20 ring-1 ring-primary/40' : ''}`}
                 aria-label={`React ${emoji}`}
               >
                 {emoji}
@@ -302,6 +292,12 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
           </div>
         )}
       </div>
+
+      <StoryViewersSheet
+        storyId={isOwner ? story.id : null}
+        open={viewersOpen}
+        onOpenChange={setViewersOpen}
+      />
     </div>
   );
 };
