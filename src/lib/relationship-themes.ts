@@ -92,3 +92,16 @@ export const relationshipDecor: Partial<Record<RelationshipType, RelationshipDec
   husband:    { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',    microIcons: [Crown, Gem, Sparkles] },
   wife:       { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',    microIcons: [Crown, Gem, Sparkles] },
 };
+
+export type ChatBackgroundDecor = {
+  bgVar: string;
+  accentVar: string;
+  microIcons: LucideIcon[];
+};
+
+export const chatBackgroundDecor: Partial<Record<RelationshipType, ChatBackgroundDecor>> = {
+  girlfriend: { bgVar: '--chat-romantic-bg', accentVar: '--rel-girlfriend', microIcons: [Heart, Sparkles, Heart, Sparkles, Heart, Sparkles] },
+  boyfriend:  { bgVar: '--chat-romantic-bg', accentVar: '--rel-boyfriend',  microIcons: [Heart, Sparkles, Heart, Sparkles, Heart, Sparkles] },
+  husband:    { bgVar: '--chat-royal-bg',    accentVar: '--rel-husband',    microIcons: [Crown, Gem, Sparkles, Crown, Gem, Sparkles] },
+  wife:       { bgVar: '--chat-royal-bg',    accentVar: '--rel-wife',       microIcons: [Crown, Gem, Sparkles, Crown, Gem, Sparkles] },
+};
