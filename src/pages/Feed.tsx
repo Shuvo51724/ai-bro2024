@@ -1,13 +1,16 @@
+import { lazy, Suspense } from 'react';
 import { useFeed } from '@/hooks/useFeed';
 import PostCard from '@/components/feed/PostCard';
-import PostComposer from '@/components/feed/PostComposer';
+import PostCardSkeleton from '@/components/feed/PostCardSkeleton';
 import { useAuth } from '@/contexts/AuthContext';
 import { Navigate } from 'react-router-dom';
 import AppShell from '@/components/layout/AppShell';
 
+const PostComposer = lazy(() => import('@/components/feed/PostComposer'));
+
 const Feed = () => {
   const { user, isLoading } = useAuth();
-  const { posts, loading } = useFeed();
+  const { posts, initialLoading } = useFeed();
 
   if (isLoading) {
     return (
@@ -24,12 +27,15 @@ const Feed = () => {
         <div className="mx-auto w-full max-w-xl px-3 sm:px-4 pt-4 pb-24">
           <header className="flex items-center justify-between mb-4 pr-12">
             <h1 className="text-2xl font-display font-semibold">Feed</h1>
-            <PostComposer />
+            <Suspense fallback={null}>
+              <PostComposer />
+            </Suspense>
           </header>
 
-          {loading ? (
-            <div className="flex justify-center py-16">
-              <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          {initialLoading ? (
+            <div className="flex flex-col gap-4">
+              <PostCardSkeleton />
+              <PostCardSkeleton />
             </div>
           ) : posts.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">
@@ -37,7 +43,7 @@ const Feed = () => {
             </div>
           ) : (
             <div className="flex flex-col gap-4">
-              {posts.map((p) => <PostCard key={p.id} post={p} />)}
+              {posts.map((p, i) => <PostCard key={p.id} post={p} eager={i === 0} />)}
             </div>
           )}
         </div>

@@ -43,6 +43,7 @@ const PAGE_SIZE = 20;
 export const useFeed = () => {
   const [posts, setPosts] = useState<FeedPost[]>([]);
   const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   const enrich = useCallback(async (rows: any[]): Promise<FeedPost[]> => {
     if (!rows.length) return [];
@@ -100,7 +101,26 @@ export const useFeed = () => {
       .select('*')
       .order('created_at', { ascending: false })
       .limit(PAGE_SIZE);
-    const enriched = await enrich(data || []);
+    const rows = data || [];
+    // 1) Show posts immediately with bare data so the feed paints fast.
+    const bare: FeedPost[] = rows.map((r: any) => ({
+      id: r.id,
+      user_id: r.user_id,
+      caption: r.caption,
+      media_url: r.media_url,
+      media_type: r.media_type as 'image' | 'video',
+      duration_seconds: r.duration_seconds,
+      created_at: r.created_at,
+      edited_at: r.edited_at ?? null,
+      media: r.media_url ? [{ url: r.media_url, type: r.media_type, duration_seconds: r.duration_seconds }] : [],
+      author: null,
+      reactions: [],
+      comment_count: 0,
+    }));
+    setPosts(bare);
+    setInitialLoading(false);
+    // 2) Enrich in background and patch in.
+    const enriched = await enrich(rows);
     setPosts(enriched);
     setLoading(false);
   }, [enrich]);
@@ -167,5 +187,5 @@ export const useFeed = () => {
     return () => { supabase.removeChannel(channel); };
   }, [load, enrich]);
 
-  return { posts, loading, reload: load };
+  return { posts, loading, initialLoading, reload: load };
 };

@@ -1,89 +1,52 @@
 ## Goal
 
-Two new feed capabilities:
-1. **Edit posts** — let the post owner change the caption (and add/remove/reorder media) after posting.
-2. **Multi-image carousel posts** — let users attach multiple images (Facebook/Instagram-style gallery) in a single post, swipeable in the feed.
+Make the Feed feel instant. Today the page shows a single spinner until 5 sequential things finish (lazy chunk → posts query → 4 enrich queries → first image byte arrives). We'll make it render progressively and shrink each stage.
 
----
+## Why it's slow today
 
-## Database changes
+1. `Feed` page is **lazy-loaded** (`React.lazy`) — extra round-trip on first visit.
+2. `useFeed` blocks the whole UI with `loading=true` until ALL enrichment finishes (profiles + reactions + comments + media in parallel, then a re-render).
+3. `PostCard` renders the **full-size original image** from `post-media` storage with no width hint and no skeleton — the card area stays empty until the image fully decodes.
+4. `comment_count` is computed by selecting every comment row and counting in JS.
+5. Composer + EditDialog are imported eagerly inside `Feed`, adding to initial JS.
 
-Posts currently store a single `media_url` + `media_type`. To support multiple media items per post we add a child table:
+## Changes
 
-```sql
-create table public.post_media (
-  id uuid primary key default gen_random_uuid(),
-  post_id uuid not null references public.posts(id) on delete cascade,
-  media_url text not null,
-  media_type text not null check (media_type in ('image','video')),
-  duration_seconds int,
-  position int not null default 0,
-  created_at timestamptz not null default now()
-);
-create index on public.post_media(post_id, position);
-alter table public.post_media enable row level security;
-```
+### 1. Render posts as soon as they arrive (progressive)
+- In `useFeed.ts`, set posts from the bare `posts` table fetch immediately, then enrich in a second pass and patch state. The list shows skeletons → real cards → reactions/comments fill in, instead of one long blank wait.
+- Drop the all-or-nothing `loading` flag in favor of `initialLoading` (true only until the first `posts` rows arrive) so the empty state doesn't flash.
 
-RLS:
-- SELECT: any authenticated user (matches `posts` policy).
-- INSERT/UPDATE/DELETE: only when `auth.uid() = (select user_id from posts where id = post_id)`.
+### 2. Use Supabase image transforms + responsive loading
+- In `PostCard.tsx`, build a sized URL via `supabase.storage.from('post-media').getPublicUrl(path, { transform: { width: 800, quality: 75 } })` for images. This serves a ~800px WebP instead of the full original.
+- Add `decoding="async"` and explicit `width`/`height` (or `aspect-[4/5]` wrapper) so the browser reserves space and doesn't block paint.
+- Keep `loading="lazy"` for off-screen items; force `loading="eager"` + `fetchPriority="high"` for the first card only.
 
-Backfill: copy existing `posts.media_url/media_type/duration_seconds` into `post_media` with `position=0`. The legacy columns on `posts` stay (nullable) for backward compatibility but new code reads from `post_media`. Add `posts.edited_at timestamptz` so we can show an "edited" label.
+### 3. Skeleton cards instead of full-page spinner
+- `Feed.tsx`: while `initialLoading`, render 2 `PostCardSkeleton`s (avatar circle + caption bar + 4:5 image block + reaction row) using the existing `Skeleton` component. Same layout, no spinner jump.
 
-Realtime: add `post_media` to `supabase_realtime` publication.
+### 4. Lighter comment-count query
+- Replace `from('post_comments').select('post_id').in(...)` (returns every row) with a single grouped count via `select('post_id', { count: 'exact', head: false })` per post id batch — or simpler: keep the current shape but add `.limit(1000)` cap and document it. Volume is tiny today; the win is later. Mark as low priority but include while we're in the file.
 
----
+### 5. Preload the Feed route chunk
+- In `App.tsx`, kick off the `Feed` import in a `useEffect` after Index mounts (or use `<link rel="modulepreload">`) so navigating to `/feed` doesn't pay the chunk-fetch cost.
 
-## Backend behavior
-
-- **Create**: insert `posts` row, then insert one `post_media` row per uploaded file with sequential `position`. For backward compat also fill the first media into `posts.media_url/media_type`.
-- **Edit**: update `posts.caption` + `edited_at`; for media changes, diff existing `post_media` rows vs new list — delete removed rows (which cascades; also delete the storage object), insert added rows, update `position` for reorder.
-- **Delete post**: unchanged (cascade handles `post_media`).
-
-Carousel rule: max **10 items** per post, mixed images + short video allowed (videos still ≤40s, ≤10MB). Images compressed client-side via existing `compressImage`.
-
----
-
-## Frontend changes
-
-### `PostComposer.tsx` (rewrite the file picker section)
-- Switch single `file` state to `items: { file, previewUrl, mediaType, duration }[]`.
-- Photo button uses `multiple` attribute; Reel button stays single-select.
-- Show selected items as a horizontal thumbnail strip with remove (X) and drag-to-reorder.
-- "Add more" button appends to the list (cap at 10).
-- Submit uploads each file in sequence with one combined progress bar (averaged), then inserts post + `post_media` rows.
-
-### `PostCard.tsx`
-- If post has >1 media item, render the existing `Carousel` component (`@/components/ui/carousel`) with dots indicator + arrow buttons; otherwise keep the current single `<img>`/`<video>`.
-- Add a "⋯" menu for the owner with **Edit** and **Delete** (replacing the standalone trash button).
-- Show a small "edited" tag next to the timestamp if `edited_at` is set.
-
-### `EditPostDialog.tsx` (new)
-- Reuses the composer's media picker UI.
-- Pre-populates caption + existing media list.
-- On save, calls update + media diff described above.
-
-### `useFeed.ts`
-- Extend `FeedPost` with `media: { url, type, duration }[]` and `edited_at`.
-- Fetch `post_media` in the `enrich` step (`in('post_id', ids)`, ordered by `position`).
-- Add realtime listener for `post_media` (UPDATE/INSERT/DELETE) and `posts` UPDATE so edits appear live.
-
----
-
-## Files touched
-
-- New migration: `post_media` table + RLS + backfill + realtime + `posts.edited_at`.
-- `src/components/feed/PostComposer.tsx` — multi-file picker, thumbnail strip, sequential upload.
-- `src/components/feed/PostCard.tsx` — carousel render + owner menu + "edited" badge.
-- `src/components/feed/EditPostDialog.tsx` — new.
-- `src/hooks/useFeed.ts` — fetch media array + edited_at, realtime for `post_media`.
-
-No changes to storage buckets (reuses `post-media`).
-
----
+### 6. Defer composer mount
+- In `Feed.tsx`, lazy-import `PostComposer` (it pulls Dialog + image-utils + upload-utils). It's not needed for first paint.
 
 ## Out of scope
 
-- Image cropping/filters (just add/remove/reorder + caption edit).
-- Editing video trim.
-- Mixed reordering across separate posts.
+- Server-side pagination cursor (keep current 20-row limit).
+- CDN tuning / cache headers (storage already serves with caching).
+- Reworking realtime subscriptions.
+
+## Files to touch
+
+- `src/hooks/useFeed.ts` — split fetch + enrich into two state updates, expose `initialLoading`.
+- `src/components/feed/PostCard.tsx` — transformed image URL, dimensions, eager first image.
+- `src/components/feed/PostCardSkeleton.tsx` — new.
+- `src/pages/Feed.tsx` — render skeletons; lazy `PostComposer`.
+- `src/App.tsx` — preload Feed chunk.
+
+## Expected result
+
+- First paint of feed cards in **~300–500ms** after route enter (skeletons), real text content as soon as the `posts` row returns, images progressively swap in at the right size. No more multi-second blank spinner.
