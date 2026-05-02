@@ -1,13 +1,26 @@
 import { useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { MessageCircle, Trash2 } from 'lucide-react';
+import { MessageCircle, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+  Carousel,
+  CarouselContent,
+  CarouselItem,
+  type CarouselApi,
+} from '@/components/ui/carousel';
 import ReactionBar from './ReactionBar';
 import CommentsSheet from './CommentsSheet';
+import EditPostDialog from './EditPostDialog';
 import type { FeedPost } from '@/hooks/useFeed';
 
 const safeAgo = (iso: string) => {
@@ -18,7 +31,17 @@ const PostCard = ({ post }: { post: FeedPost }) => {
   const { user } = useAuth();
   const { toast } = useToast();
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [api, setApi] = useState<CarouselApi | null>(null);
+  const [current, setCurrent] = useState(0);
   const isMine = user?.id === post.user_id;
+  const media = post.media.length ? post.media : [{ url: post.media_url, type: post.media_type, duration_seconds: post.duration_seconds }];
+
+  // Track current slide
+  if (api) {
+    api.off('select', () => {});
+    api.on('select', () => setCurrent(api.selectedScrollSnap()));
+  }
 
   const handleReact = async (emoji: string) => {
     if (!user) return;
@@ -38,6 +61,25 @@ const PostCard = ({ post }: { post: FeedPost }) => {
     if (error) toast({ title: 'Could not delete', description: error.message, variant: 'destructive' });
   };
 
+  const renderMediaItem = (m: { url: string; type: 'image' | 'video' }, i: number) => (
+    m.type === 'image' ? (
+      <img
+        src={m.url}
+        alt={post.caption ?? `Post image ${i + 1}`}
+        loading="lazy"
+        className="w-full max-h-[80vh] object-contain bg-black/40"
+      />
+    ) : (
+      <video
+        src={m.url}
+        controls
+        playsInline
+        preload="metadata"
+        className="w-full max-h-[80vh] bg-black"
+      />
+    )
+  );
+
   return (
     <article className="rounded-2xl border border-border bg-card overflow-hidden">
       <header className="flex items-center gap-3 px-4 py-3">
@@ -47,12 +89,27 @@ const PostCard = ({ post }: { post: FeedPost }) => {
         </Avatar>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold truncate">{post.author?.username ?? 'Unknown'}</p>
-          <p className="text-[11px] text-muted-foreground">{safeAgo(post.created_at)}</p>
+          <p className="text-[11px] text-muted-foreground">
+            {safeAgo(post.created_at)}
+            {post.edited_at && <span className="ml-1 opacity-70">· edited</span>}
+          </p>
         </div>
         {isMine && (
-          <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleDelete} aria-label="Delete post">
-            <Trash2 className="h-4 w-4" />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8" aria-label="Post options">
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={() => setEditOpen(true)}>
+                <Pencil className="h-4 w-4 mr-2" /> Edit
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleDelete} className="text-destructive focus:text-destructive">
+                <Trash2 className="h-4 w-4 mr-2" /> Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </header>
 
@@ -60,22 +117,32 @@ const PostCard = ({ post }: { post: FeedPost }) => {
         <p className="px-4 pb-3 text-[15px] whitespace-pre-wrap break-words">{post.caption}</p>
       )}
 
-      <div className="bg-muted">
-        {post.media_type === 'image' ? (
-          <img
-            src={post.media_url}
-            alt={post.caption ?? 'Post image'}
-            loading="lazy"
-            className="w-full max-h-[80vh] object-contain bg-black/40"
-          />
+      <div className="bg-muted relative">
+        {media.length > 1 ? (
+          <>
+            <Carousel setApi={setApi} opts={{ loop: false }}>
+              <CarouselContent className="ml-0">
+                {media.map((m, i) => (
+                  <CarouselItem key={i} className="pl-0">
+                    {renderMediaItem(m, i)}
+                  </CarouselItem>
+                ))}
+              </CarouselContent>
+            </Carousel>
+            <div className="absolute top-2 right-2 px-2 py-0.5 rounded-full bg-black/60 text-white text-[11px]">
+              {current + 1}/{media.length}
+            </div>
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1">
+              {media.map((_, i) => (
+                <span
+                  key={i}
+                  className={`h-1.5 w-1.5 rounded-full ${i === current ? 'bg-white' : 'bg-white/40'}`}
+                />
+              ))}
+            </div>
+          </>
         ) : (
-          <video
-            src={post.media_url}
-            controls
-            playsInline
-            preload="metadata"
-            className="w-full max-h-[80vh] bg-black"
-          />
+          renderMediaItem(media[0], 0)
         )}
       </div>
 
@@ -96,6 +163,7 @@ const PostCard = ({ post }: { post: FeedPost }) => {
       </div>
 
       <CommentsSheet open={commentsOpen} onOpenChange={setCommentsOpen} postId={post.id} />
+      {isMine && <EditPostDialog post={post} open={editOpen} onOpenChange={setEditOpen} />}
     </article>
   );
 };
