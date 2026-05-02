@@ -554,6 +554,7 @@ export type Database = {
         Args: { _conversation_id: string; _user_id: string }
         Returns: boolean
       }
+      open_view_once_message: { Args: { _message_id: string }; Returns: Json }
     }
     Enums: {
       app_role: "user" | "admin"
