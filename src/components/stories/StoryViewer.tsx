@@ -69,17 +69,24 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
   useEffect(() => {
     if (!story || !user) return;
 
-    // Record view
-    supabase.from('story_views').upsert({
-      story_id: story.id,
-      viewer_id: user.id,
-    }, { onConflict: 'story_id,viewer_id' });
+    // Record view (only if not the owner) and log any failure
+    if (story.user_id !== user.id) {
+      supabase
+        .from('story_views')
+        .upsert(
+          { story_id: story.id, viewer_id: user.id },
+          { onConflict: 'story_id,viewer_id' },
+        )
+        .then(({ error }) => {
+          if (error) console.error('story_views upsert failed', error);
+        });
+    }
 
     // Get view count if owner
     if (story.user_id === user.id) {
       supabase
         .from('story_views')
-        .select('id', { count: 'exact' })
+        .select('id', { count: 'exact', head: true })
         .eq('story_id', story.id)
         .then(({ count }) => setViewCount(count || 0));
     } else {
@@ -110,6 +117,27 @@ const StoryViewer = ({ group, onClose, onDeleted }: StoryViewerProps) => {
       return () => clearTimeout(timer);
     }
   }, [story, currentIndex, user]);
+
+  // Realtime: keep owner's view count + reaction badge live
+  useEffect(() => {
+    if (!story || !isOwner) return;
+    const channel = supabase
+      .channel(`story-owner-${story.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'story_views', filter: `story_id=eq.${story.id}` },
+        () => {
+          // Refetch authoritative count to avoid double counting
+          supabase
+            .from('story_views')
+            .select('id', { count: 'exact', head: true })
+            .eq('story_id', story.id)
+            .then(({ count }) => setViewCount(count || 0));
+        },
+      )
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [story?.id, isOwner]);
 
   const goNext = () => {
     if (currentIndex < group.stories.length - 1) setCurrentIndex(prev => prev + 1);
