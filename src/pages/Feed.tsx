@@ -23,12 +23,12 @@ const Feed = () => {
 
   return (
     <AppShell>
-      <main className="h-full overflow-y-auto">
-        <div className="mx-auto w-full max-w-xl px-3 sm:px-4 pt-4 pb-24">
-          <header className="flex items-center justify-between mb-5 pr-12">
+      <main className="h-full overflow-y-auto pb-[calc(env(safe-area-inset-bottom)+72px)] md:pb-6">
+        <div className="mx-auto w-full max-w-xl px-4 sm:px-5 pt-4">
+          <header className="flex items-center justify-between gap-3 mb-4 pr-14">
             <div className="min-w-0">
-              <h1 className="text-2xl font-display font-bold tracking-tight bg-gradient-to-r from-primary to-foreground bg-clip-text text-transparent">ChatVibe Feed</h1>
-              <p className="text-xs text-muted-foreground mt-0.5">What's new with your circle</p>
+              <h1 className="text-xl sm:text-2xl font-display font-bold tracking-tight bg-gradient-to-r from-primary to-foreground bg-clip-text text-transparent truncate">ChatVibe Feed</h1>
+              <p className="text-[11px] sm:text-xs text-muted-foreground mt-0.5 truncate">What's new with your circle</p>
             </div>
             <Suspense fallback={null}>
               <PostComposer />
@@ -36,16 +36,16 @@ const Feed = () => {
           </header>
 
           {initialLoading ? (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3 sm:gap-4">
               <PostCardSkeleton />
               <PostCardSkeleton />
             </div>
           ) : posts.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border p-10 text-center text-muted-foreground">
+            <div className="rounded-2xl border border-dashed border-border p-8 sm:p-10 text-center text-muted-foreground">
               <p className="text-sm">No posts yet. Share the first photo or reel!</p>
             </div>
           ) : (
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3 sm:gap-4">
               {posts.map((p, i) => <PostCard key={p.id} post={p} eager={i === 0} />)}
             </div>
           )}
