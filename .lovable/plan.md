@@ -1,81 +1,86 @@
-## Problem
+## Goal
 
-The existing `sync_relationship` trigger on `contacts` mirrors the relationship by copying the **same** value to the reverse row. So if user A sets B as `brother`, B currently also sees A as `brother` instead of `sister`.
+Give direct conversation rows a **subtle themed background + corner micro-icon texture** based on relationship — only for the four "intimate" relationships:
 
-## Fix
+- **Boyfriend / Girlfriend** → romantic (soft pink → red → purple tint, 💖 ✨ corner micro-icons)
+- **Husband / Wife** → royal (deep navy → royal purple → dark gold tint, 👑 💍 ✨ corner micro-icons)
 
-Update the `public.sync_relationship()` function to compute the **reverse role** before writing the mirror row, using this mapping:
+All other relationships (friend, best_friend, brother, sister) keep the current clean look — only their existing accent ring + chip + badge.
 
-| I set them as | They get (reverse) |
-|---|---|
-| friend | friend |
-| best_friend | best_friend |
-| brother | sister |
-| sister | brother |
-| boyfriend | girlfriend |
-| girlfriend | boyfriend |
-| husband | wife |
-| wife | husband |
+## Visual rules
 
-### Migration (single function replace)
+- Background: very low-opacity gradient overlay on the row (≤ 15% on dark, ≤ 10% on light). Stays readable, never colored over text.
+- Corner micro-icons: 3 tiny Lucide icons (`Heart`, `Sparkles` for romantic; `Crown`, `Gem`, `Sparkles` for royal) absolutely positioned at row corners, sized 10–12px, opacity 0.15–0.25, slow `animate-pulse` (4s+). Decorative — `pointer-events-none aria-hidden`.
+- Active row: gradient slightly stronger (+5% opacity) plus the existing left accent stripe.
+- Group chats and friend/bestie/bro/sis rows: unchanged.
 
-```sql
-CREATE OR REPLACE FUNCTION public.sync_relationship()
-RETURNS trigger
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path TO 'public'
-AS $$
-DECLARE
-  reverse_rel public.relationship_type;
-  existing public.relationship_type;
-BEGIN
-  reverse_rel := CASE NEW.relationship
-    WHEN 'brother'    THEN 'sister'::public.relationship_type
-    WHEN 'sister'     THEN 'brother'::public.relationship_type
-    WHEN 'boyfriend'  THEN 'girlfriend'::public.relationship_type
-    WHEN 'girlfriend' THEN 'boyfriend'::public.relationship_type
-    WHEN 'husband'    THEN 'wife'::public.relationship_type
-    WHEN 'wife'       THEN 'husband'::public.relationship_type
-    ELSE NEW.relationship  -- friend, best_friend
-  END;
+## Implementation
 
-  SELECT relationship INTO existing
-  FROM public.contacts
-  WHERE user_id = NEW.contact_id AND contact_id = NEW.user_id;
+### 1. `src/index.css`
 
-  -- Already correctly mirrored — stop recursion.
-  IF existing IS NOT DISTINCT FROM reverse_rel THEN
-    RETURN NEW;
-  END IF;
+Add two gradient tokens under `:root` and override under `.dark`:
 
-  INSERT INTO public.contacts (user_id, contact_id, relationship)
-  VALUES (NEW.contact_id, NEW.user_id, reverse_rel)
-  ON CONFLICT (user_id, contact_id)
-  DO UPDATE SET relationship = reverse_rel, updated_at = now();
-
-  RETURN NEW;
-END;
-$$;
+```css
+:root {
+  --rel-romantic-bg: linear-gradient(135deg,
+    hsl(340 90% 70% / 0.08), hsl(0 84% 65% / 0.06), hsl(280 70% 65% / 0.08));
+  --rel-romantic-bg-active: linear-gradient(135deg,
+    hsl(340 90% 70% / 0.16), hsl(0 84% 65% / 0.12), hsl(280 70% 65% / 0.16));
+  --rel-royal-bg: linear-gradient(135deg,
+    hsl(230 50% 25% / 0.10), hsl(270 60% 35% / 0.08), hsl(43 80% 50% / 0.08));
+  --rel-royal-bg-active: linear-gradient(135deg,
+    hsl(230 50% 25% / 0.20), hsl(270 60% 35% / 0.16), hsl(43 80% 50% / 0.16));
+}
 ```
 
-### Backfill existing mismatched rows
+(Same tokens work for light/dark — values are alpha overlays on the existing card.)
 
-After replacing the function, re-assert all current contacts so the trigger rewrites the mirrors with the new reverse logic:
+### 2. `src/lib/relationship-themes.ts`
 
-```sql
-UPDATE public.contacts SET updated_at = now();
+Add a small helper map for the "themed" relationships only:
+
+```ts
+import { Heart, Sparkles, Crown, Gem, type LucideIcon } from 'lucide-react';
+
+export type RelationshipDecor = {
+  bgVar: string;          // CSS var name without var()
+  bgActiveVar: string;
+  microIcons: LucideIcon[]; // 2–3 corner icons
+};
+
+export const relationshipDecor: Partial<Record<RelationshipType, RelationshipDecor>> = {
+  girlfriend: { bgVar: '--rel-romantic-bg', bgActiveVar: '--rel-romantic-bg-active',
+    microIcons: [Heart, Sparkles, Heart] },
+  boyfriend:  { bgVar: '--rel-romantic-bg', bgActiveVar: '--rel-romantic-bg-active',
+    microIcons: [Heart, Sparkles, Heart] },
+  husband:    { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',
+    microIcons: [Crown, Gem, Sparkles] },
+  wife:       { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',
+    microIcons: [Crown, Gem, Sparkles] },
+};
 ```
 
-The trigger fires on UPDATE and will normalize every reverse row in one pass. The recursion guard exits as soon as the mirror matches.
+### 3. `src/components/chat/ConversationList.tsx`
+
+Inside the per-row IIFE (around lines 311–406):
+
+- Look up `decor = rel ? relationshipDecor[rel] : undefined`.
+- If `decor`, set `style.backgroundImage = 'var(' + (isActive ? decor.bgActiveVar : decor.bgVar) + ')'` on the row button (alongside the existing `borderLeft`).
+- Render a `<div className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl" aria-hidden>` containing 3 absolutely positioned `<Icon className="absolute h-3 w-3 opacity-20 animate-pulse" style={{ animationDuration: '4s' }} />` placed at e.g. top-2 right-10, bottom-2 right-3, top-1/2 right-20.
+- Wrap row content in a `<span className="relative z-10 flex w-full items-center gap-3">` so the micro-icons sit behind text.
+- Hover keeps existing `hover:bg-muted/60` — gradient remains visible because muted is also low-alpha.
+
+No changes to `ChatHeader`, `ChatView`, or anything else. Group chats and non-themed relationships render exactly as today.
 
 ## Out of scope
 
-- No frontend changes. `ChatHeader`, `ConversationList`, and the relationship-themes UI already render whatever role the current user holds for a contact, so once the DB stores the correct reversed role, each side automatically sees the right label/icon/accent.
-- No schema changes (enum already includes all 8 roles).
-- No RLS changes.
+- No backend, RLS, schema, or trigger changes.
+- No ChatView / message-bubble theming.
+- Friend, best_friend, brother, sister rows: unchanged (already have accent ring + chip + badge from previous work).
+- No big emojis, no large decoration — strictly micro-textures (≤12px, ≤25% opacity).
 
-## Files / actions
+## Files to edit
 
-1. Migration: replace `public.sync_relationship()` as above.
-2. Migration (same file): run the `UPDATE public.contacts SET updated_at = now();` backfill.
+1. `src/index.css` — add 4 gradient CSS variables.
+2. `src/lib/relationship-themes.ts` — add `relationshipDecor` map.
+3. `src/components/chat/ConversationList.tsx` — apply gradient + 3 corner micro-icons for direct rows whose relationship is in the decor map.

@@ -19,6 +19,7 @@ import {
   relationshipIcon,
   relationshipAccentVar,
   relationshipShortLabel,
+  relationshipDecor,
 } from '@/lib/relationship-themes';
 import type { Database } from '@/integrations/supabase/types';
 
@@ -313,6 +314,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                 const accent = rel ? `hsl(var(${relationshipAccentVar[rel]}))` : 'transparent';
                 const RelIcon = rel ? relationshipIcon[rel] : null;
                 const isActive = activeConversation === conv.id;
+                const decor = rel ? relationshipDecor[rel] : undefined;
                 const isOnline = conv.type === 'direct' && !!conv.otherUser && (
                   conv.otherUser.is_online ||
                   (!!conv.otherUser.last_seen && Date.now() - Date.parse(conv.otherUser.last_seen) < 90 * 1000)
@@ -330,12 +332,29 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                   }
                   onSelectConversation(conv.id);
                 }}
-                style={rel ? { borderLeft: `2px solid ${isActive ? accent : 'transparent'}` } : undefined}
+                style={rel ? {
+                  borderLeft: `2px solid ${isActive ? accent : 'transparent'}`,
+                  backgroundImage: decor ? `var(${isActive ? decor.bgActiveVar : decor.bgVar})` : undefined,
+                } : undefined}
                 className={cn(
-                  'flex w-full items-center gap-3 rounded-xl p-3 text-left transition-all hover:bg-muted/60',
+                  'relative overflow-hidden flex w-full items-center gap-3 rounded-xl p-3 text-left transition-all hover:bg-muted/60',
                   isActive && 'bg-primary/10 text-foreground shadow-sm'
                 )}
               >
+                {decor && (
+                  <span className="pointer-events-none absolute inset-0 rounded-xl" aria-hidden>
+                    {(() => {
+                      const [I1, I2, I3] = decor.microIcons;
+                      return (
+                        <>
+                          <I1 className="absolute right-3 top-1.5 h-3 w-3 opacity-25 animate-pulse" style={{ animationDuration: '4s', color: accent }} fill={rel === 'girlfriend' || rel === 'boyfriend' ? 'currentColor' : 'none'} strokeWidth={2} />
+                          <I2 className="absolute right-12 top-1/2 -translate-y-1/2 h-2.5 w-2.5 opacity-20 animate-pulse" style={{ animationDuration: '5s', animationDelay: '0.6s', color: accent }} strokeWidth={2} />
+                          <I3 className="absolute right-6 bottom-1.5 h-2.5 w-2.5 opacity-20 animate-pulse" style={{ animationDuration: '6s', animationDelay: '1.2s', color: accent }} fill={rel === 'girlfriend' || rel === 'boyfriend' ? 'currentColor' : 'none'} strokeWidth={2} />
+                        </>
+                      );
+                    })()}
+                  </span>
+                )}
                 <div className="relative">
                   {conv.type === 'group' ? (
                     <div className="flex h-12 w-12 items-center justify-center rounded-full bg-primary/20">

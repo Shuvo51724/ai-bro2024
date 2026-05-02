@@ -1,5 +1,5 @@
 import type { Database } from '@/integrations/supabase/types';
-import { Smile, Sparkles, Shield, Flower2, Heart, Crown, type LucideIcon } from 'lucide-react';
+import { Smile, Sparkles, Shield, Flower2, Heart, Crown, Gem, type LucideIcon } from 'lucide-react';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -78,4 +78,17 @@ export const relationshipShortLabel: Record<RelationshipType, string> = {
   boyfriend: 'BF',
   husband: 'Husband',
   wife: 'Wife',
+};
+
+export type RelationshipDecor = {
+  bgVar: string;
+  bgActiveVar: string;
+  microIcons: LucideIcon[];
+};
+
+export const relationshipDecor: Partial<Record<RelationshipType, RelationshipDecor>> = {
+  girlfriend: { bgVar: '--rel-romantic-bg', bgActiveVar: '--rel-romantic-bg-active', microIcons: [Heart, Sparkles, Heart] },
+  boyfriend:  { bgVar: '--rel-romantic-bg', bgActiveVar: '--rel-romantic-bg-active', microIcons: [Heart, Sparkles, Heart] },
+  husband:    { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',    microIcons: [Crown, Gem, Sparkles] },
+  wife:       { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',    microIcons: [Crown, Gem, Sparkles] },
 };
