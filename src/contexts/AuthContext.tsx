@@ -162,9 +162,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const interval = setInterval(tick, HEARTBEAT_MS);
 
     const handleVisibility = () => {
-      if (document.visibilityState === 'visible') setOnline();
-      else setOffline();
+      if (document.visibilityState === 'visible') {
+        if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
+        setOnline();
+      } else {
+        // Don't flip offline immediately — brief tab switches shouldn't make
+        // peers see "Last seen". Wait 60s; pagehide/beforeunload still flip
+        // immediately for real navigations.
+        if (hideTimer) clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => {
+          hideTimer = null;
+          if (document.visibilityState !== 'visible') setOffline();
+        }, 60 * 1000);
+      }
     };
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
     window.addEventListener('beforeunload', setOffline);
     window.addEventListener('pagehide', setOffline);
@@ -176,6 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.removeEventListener('pagehide', setOffline);
       document.removeEventListener('visibilitychange', handleVisibility);
       clearInterval(interval);
+      if (hideTimer) clearTimeout(hideTimer);
     };
   }, [user?.id]);
 
