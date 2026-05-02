@@ -27,24 +27,47 @@ const StoryViewersSheet = ({
       setLoading(true);
       const [viewsRes, reactionsRes] = await Promise.all([
         supabase.from('story_views').select('viewer_id, viewed_at').eq('story_id', storyId).order('viewed_at', { ascending: false }),
-        supabase.from('story_reactions').select('user_id, emoji').eq('story_id', storyId),
+        supabase.from('story_reactions').select('user_id, emoji, created_at').eq('story_id', storyId),
       ]);
-      const userIds = Array.from(new Set((viewsRes.data || []).map((v: any) => v.viewer_id)));
+      const viewerIds = (viewsRes.data || []).map((v: any) => v.viewer_id);
+      const reactionIds = (reactionsRes.data || []).map((r: any) => r.user_id);
+      const userIds = Array.from(new Set([...viewerIds, ...reactionIds]));
       const profilesRes = userIds.length
         ? await supabase.from('profiles').select('user_id, username, avatar_url').in('user_id', userIds)
         : { data: [] as any[] };
       const pmap = new Map((profilesRes.data || []).map((p: any) => [p.user_id, p]));
-      const rmap = new Map((reactionsRes.data || []).map((r: any) => [r.user_id, r.emoji]));
-      const merged: Viewer[] = (viewsRes.data || []).map((v: any) => {
-        const p: any = pmap.get(v.viewer_id);
-        return {
-          user_id: v.viewer_id,
+      const rmap = new Map((reactionsRes.data || []).map((r: any) => [r.user_id, r]));
+      const seen = new Set<string>();
+      const merged: Viewer[] = [];
+      for (const v of viewsRes.data || []) {
+        const uid = (v as any).viewer_id;
+        if (seen.has(uid)) continue;
+        seen.add(uid);
+        const p: any = pmap.get(uid);
+        const r: any = rmap.get(uid);
+        merged.push({
+          user_id: uid,
           username: p?.username ?? 'Unknown',
           avatar_url: p?.avatar_url ?? null,
-          viewed_at: v.viewed_at,
-          emoji: rmap.get(v.viewer_id) ?? null,
-        };
-      });
+          viewed_at: (v as any).viewed_at,
+          emoji: r?.emoji ?? null,
+        });
+      }
+      // Include people who reacted but somehow have no view row recorded
+      for (const r of reactionsRes.data || []) {
+        const uid = (r as any).user_id;
+        if (seen.has(uid)) continue;
+        seen.add(uid);
+        const p: any = pmap.get(uid);
+        merged.push({
+          user_id: uid,
+          username: p?.username ?? 'Unknown',
+          avatar_url: p?.avatar_url ?? null,
+          viewed_at: (r as any).created_at,
+          emoji: (r as any).emoji ?? null,
+        });
+      }
+      merged.sort((a, b) => (a.viewed_at < b.viewed_at ? 1 : -1));
       if (!cancelled) { setViewers(merged); setLoading(false); }
     })();
     return () => { cancelled = true; };
