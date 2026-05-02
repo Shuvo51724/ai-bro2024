@@ -1,60 +1,31 @@
-## What I found
+## Problem
 
-The bottom-right icon in your screenshot is the in-app debug panel launcher that was added earlier. It is not part of the chat UI, so I will hide/remove it from normal use.
+The chat header keeps showing "Last seen 16:18" even when the recipient is actively online. Two real causes:
 
-For the tick/seen issue, the current code has three problems:
+1. **Header status uses raw `otherUser.is_online`/`last_seen` only.** `ChatHeader.tsx` reads `otherUser?.is_online` directly for both the green avatar dot and the "Online / Last seen" text. The unified `otherUserDisplay` (which flips `is_online` to true when `last_seen` < 90s) is passed in, but the header text falls back to `last_seen` formatting whenever the boolean is false — and if the realtime UPDATE for `profiles` is missed, the row stays stale forever.
 
-1. The header and ticks do not use the same online logic. `ChatView` treats recent `last_seen` as online, but `ChatHeader` only checks `is_online`, so the top can still show “last seen” while the other user is actually active.
-2. The online calculation depends on `Date.now()` inside a memo, but it only recalculates when participant data changes. If `last_seen` becomes stale or recent, the UI may not refresh at the right time.
-3. Seen avatars only appear when a `message_seen_by` row exists. The database shows many of the other user’s replies prove they saw your earlier messages, but some of your messages still have no explicit seen row from them. I’ll add a safe UI fallback so if the other user sends a later message in the same chat, your previous message can be treated as seen and show their avatar.
+2. **`postgres_changes` on `profiles` is unreliable for presence.** The subscription in `ChatView.tsx` re-subscribes every time `participants` changes (it's in the deps), and updates only land if the recipient's heartbeat actually writes a new row while the viewer is subscribed. There's no periodic refetch, so a missed event = stuck status.
 
-## Plan
+3. **Heartbeat flips offline too aggressively.** `AuthContext.tsx` calls `setOffline()` on every `visibilitychange` to hidden — switching tabs for a second marks the user offline until they come back and the next 30s tick fires.
 
-### 1. Hide the bottom-right debug launcher safely
-- Update the debug panel so it does not show the floating bug button in normal chat use.
-- Keep the debug event system intact so auth/RLS/seen logs do not break.
-- If needed, keep debug accessible only through an explicit developer trigger, not as a visible button on the chat screen.
+## Fix
 
-### 2. Make online/double-tick status consistent
-- Create one shared “is participant active” check:
-  - online if `is_online === true`, or
-  - online if `last_seen` is within a recent window, such as 60–90 seconds.
-- Use that same result for:
-  - the chat header “Online” label and green dot,
-  - the message double tick.
-- Add a lightweight timer so recent `last_seen` status refreshes on screen without needing a new database event.
+### `src/components/chat/ChatHeader.tsx`
+- Accept a single derived `statusText` prop ("Online", "typing…", "Last seen HH:mm", "Offline") and an `isOnline` boolean from the parent, instead of recomputing from `otherUser.is_online` / `last_seen`. This guarantees header dot + text match the same logic used for ticks.
+- Render the green avatar dot from `isOnline` (not `otherUser.is_online`).
 
-Expected behavior:
+### `src/components/chat/ChatView.tsx`
+- Compute `recipientIsOnline` once (reusing the existing 90s-recent rule against `nowTick`) and derive `headerStatusText` from it + typing + `last_seen`. Pass both into `ChatHeader`.
+- Add a lightweight presence refetch: every 30s (piggy-back on the existing `nowTick` interval) re-select `is_online, last_seen` for the other participant(s) and merge into `participants` / `otherUser`. This makes the UI self-healing when a realtime UPDATE is missed.
+- Drop `participants` from the realtime subscription deps — subscribe once per `conversationId` and read `otherIds` from a ref so we don't tear down/re-subscribe on every participant state change (which is what makes events get dropped).
 
-```text
-Recipient offline -> single grey tick
-Recipient active/online -> double grey tick
-Recipient seen/read -> no tick; avatar appears
-```
+### `src/contexts/AuthContext.tsx`
+- Don't immediately mark offline on `visibilitychange → hidden`. Instead, start a 60s timer; cancel it if the tab becomes visible again. Only `pagehide` / `beforeunload` flip offline immediately. This stops brief tab switches from making the user appear offline to peers.
+- Keep the 30s visible-tab heartbeat as-is.
 
-### 3. Make seen avatars appear more reliably
-- Keep using real `message_seen_by` records when they exist.
-- Add an inferred seen fallback for direct chats:
-  - if the other user sends a message after one of your messages, the latest of your prior messages can show their avatar as seen.
-  - this does not fake database data; it only fixes the UI when the other person’s reply proves they already read the message.
-- Keep the Messenger-style rule: show the avatar only under the latest message they have seen, not under every message.
+## Result
 
-### 4. Strengthen realtime updates
-- Ensure new sent message IDs are tracked immediately so incoming seen events are not ignored.
-- Keep the existing mark-seen retry/auth logging.
-- Add/update debug logs only internally; they will not display as a bottom-right UI widget unless explicitly enabled.
+- Recipient heartbeats every 30s while their tab is visible; brief tab switches no longer flip them offline.
+- Viewer's header re-derives status from the same 90s-recent rule used for ticks, refetches every 30s as a safety net, and renders "Online" / "Last seen HH:mm" consistently with the green dot and the message ✓✓.
 
-## Files to update
-
-- `src/components/chat/ChatView.tsx`
-  - shared active/online calculation
-  - timer-based refresh
-  - seen-avatar fallback based on later replies
-- `src/components/chat/ChatHeader.tsx`
-  - use the same active/online result as message ticks
-- `src/components/debug/DebugPanel.tsx` and/or `src/App.tsx`
-  - hide/remove the visible bottom-right debug launcher without breaking debug logging
-
-## No database change expected
-
-This should be a frontend-only fix. I do not plan to change the database unless implementation reveals a policy issue that must be corrected.
+**Files touched:** `src/components/chat/ChatHeader.tsx`, `src/components/chat/ChatView.tsx`, `src/contexts/AuthContext.tsx`.

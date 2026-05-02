@@ -19,6 +19,7 @@ import type { Tables, Database } from '@/integrations/supabase/types';
 import { useToast } from '@/hooks/use-toast';
 import { useMessageReactions } from '@/hooks/useMessageReactions';
 import { logDebug } from '@/lib/debug-bus';
+import { safeFormat } from '@/lib/date-utils';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -382,11 +383,6 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   // Realtime: keep recipient online status fresh so WhatsApp-style ticks update live.
   useEffect(() => {
     if (!user) return;
-    const otherIds = participants
-      .map((p) => p.user_id)
-      .filter((id) => id !== user.id);
-    if (!otherIds.length) return;
-
     const channel = supabase
       .channel(`presence-${conversationId}`)
       .on(
@@ -394,7 +390,10 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         { event: 'UPDATE', schema: 'public', table: 'profiles' },
         (payload) => {
           const row = payload.new as { user_id: string; is_online: boolean | null; last_seen: string | null };
-          if (!otherIds.includes(row.user_id)) return;
+          const currentOtherIds = participantsRef.current
+            .map((p) => p.user_id)
+            .filter((id) => id !== user.id);
+          if (!currentOtherIds.includes(row.user_id)) return;
           setParticipants((prev) =>
             prev.map((p) =>
               p.user_id === row.user_id
@@ -411,7 +410,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       )
       .subscribe();
     return () => { supabase.removeChannel(channel); };
-  }, [conversationId, user, participants]);
+  }, [conversationId, user]);
 
     // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
   useEffect(() => {
@@ -666,6 +665,40 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     return () => clearInterval(id);
   }, []);
 
+  // Self-healing presence refetch: every 30s pull is_online/last_seen for the
+  // other participants so the header recovers if a postgres_changes UPDATE was
+  // missed (RLS reconnects, dropped sockets, background tabs, etc.).
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    const refetch = async () => {
+      const otherIds = participantsRef.current
+        .map((p) => p.user_id)
+        .filter((id) => id !== user.id);
+      if (!otherIds.length) return;
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('user_id, is_online, last_seen')
+        .in('user_id', otherIds);
+      if (cancelled || error || !data) return;
+      const byId = new Map(data.map((r) => [r.user_id, r]));
+      setParticipants((prev) =>
+        prev.map((p) => {
+          const r = byId.get(p.user_id);
+          return r ? { ...p, is_online: r.is_online, last_seen: r.last_seen } : p;
+        }),
+      );
+      setOtherUser((prev) => {
+        if (!prev) return prev;
+        const r = byId.get(prev.user_id);
+        return r ? ({ ...prev, is_online: r.is_online, last_seen: r.last_seen } as typeof prev) : prev;
+      });
+    };
+    void refetch();
+    const id = setInterval(refetch, 30 * 1000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, [conversationId, user]);
+
   // Any other participant currently online → drives WhatsApp-style double-check.
   // Treat a recent (< 90s) last_seen as online too — accounts for the heartbeat
   // gap so ticks update while the recipient is actively chatting.
@@ -693,6 +726,21 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       : false;
     if (otherUser.is_online || !recent) return otherUser;
     return { ...otherUser, is_online: true } as typeof otherUser;
+  }, [otherUser, nowTick]);
+
+  // Pre-compute the header subtitle from the same unified rule so dot + text
+  // always agree with the message ✓✓ logic.
+  const headerStatusText = useMemo(() => {
+    if (!otherUser) return 'Offline';
+    const RECENT_MS = 90 * 1000;
+    const ts = otherUser.last_seen ? Date.parse(otherUser.last_seen) : NaN;
+    const recent = Number.isFinite(ts) && nowTick - ts < RECENT_MS;
+    if (otherUser.is_online || recent) return 'Online';
+    if (Number.isFinite(ts)) {
+      const formatted = safeFormat(otherUser.last_seen, 'HH:mm');
+      return formatted ? `Last seen ${formatted}` : 'Offline';
+    }
+    return 'Offline';
   }, [otherUser, nowTick]);
 
   // Inferred-seen fallback: if another participant has sent a message after one
@@ -798,6 +846,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         showRelSettings={showRelSettings}
         onShowRelSettings={setShowRelSettings}
         conversationId={conversationId}
+        recipientOnline={recipientOnline}
+        recipientStatusText={headerStatusText}
       />
 
       {/* Messages */}
