@@ -126,9 +126,27 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
       })
       .subscribe();
 
+    // Realtime presence updates for any partner profile in my list.
+    const presenceChannel = supabase
+      .channel('conversations-presence')
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload) => {
+        const row = payload.new as { user_id: string; is_online: boolean | null; last_seen: string | null };
+        setConversations((prev) => prev.map((c) =>
+          c.otherUser && c.otherUser.user_id === row.user_id
+            ? { ...c, otherUser: { ...c.otherUser, is_online: row.is_online, last_seen: row.last_seen } }
+            : c,
+        ));
+      })
+      .subscribe();
+
+    // Self-healing periodic refetch so presence dots recover from missed events.
+    const refresh = setInterval(fetchConversations, 45 * 1000);
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
+      supabase.removeChannel(presenceChannel);
+      clearInterval(refresh);
     };
   }, [user, fetchConversations]);
 
@@ -281,7 +299,10 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                           {conv.otherUser?.username.charAt(0).toUpperCase()}
                         </AvatarFallback>
                       </Avatar>
-                      {conv.otherUser?.is_online && (
+                      {conv.otherUser && (conv.otherUser.is_online || (
+                        !!conv.otherUser.last_seen &&
+                        Date.now() - Date.parse(conv.otherUser.last_seen) < 90 * 1000
+                      )) && (
                         <span className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-card bg-online" />
                       )}
                     </>
