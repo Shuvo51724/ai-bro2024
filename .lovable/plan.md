@@ -1,86 +1,80 @@
 ## Goal
 
-Give direct conversation rows a **subtle themed background + corner micro-icon texture** based on relationship — only for the four "intimate" relationships:
+Apply subtle, relationship-themed **background textures** inside the chat message area (ChatView only) — not the inbox, not message bubbles, not functionality.
 
-- **Boyfriend / Girlfriend** → romantic (soft pink → red → purple tint, 💖 ✨ corner micro-icons)
-- **Husband / Wife** → royal (deep navy → royal purple → dark gold tint, 👑 💍 ✨ corner micro-icons)
-
-All other relationships (friend, best_friend, brother, sister) keep the current clean look — only their existing accent ring + chip + badge.
+- **Boyfriend / Girlfriend** → soft romantic gradient (pink → red → purple) + faint floating heart / kiss / sparkle SVG watermarks.
+- **Husband / Wife** → deep royal gradient (navy → royal purple → soft gold) + faint crown / ring / sparkle SVG watermarks.
+- All other relationships and group chats: unchanged.
 
 ## Visual rules
 
-- Background: very low-opacity gradient overlay on the row (≤ 15% on dark, ≤ 10% on light). Stays readable, never colored over text.
-- Corner micro-icons: 3 tiny Lucide icons (`Heart`, `Sparkles` for romantic; `Crown`, `Gem`, `Sparkles` for royal) absolutely positioned at row corners, sized 10–12px, opacity 0.15–0.25, slow `animate-pulse` (4s+). Decorative — `pointer-events-none aria-hidden`.
-- Active row: gradient slightly stronger (+5% opacity) plus the existing left accent stripe.
-- Group chats and friend/bestie/bro/sis rows: unchanged.
+- Gradient overlay sits behind messages with very low opacity (≤ 15%). Text stays fully readable.
+- Decorative icon layer: 5–7 inline SVGs (Lucide-equivalent paths) absolutely positioned across the scroll area, sized 28–48px, opacity 0.05–0.10, slow `animate-pulse` (6–8s, staggered delays). `pointer-events-none aria-hidden`.
+- No layout shift, no perf cost — pure CSS + a single fixed decoration `<div>`.
 
 ## Implementation
 
 ### 1. `src/index.css`
 
-Add two gradient tokens under `:root` and override under `.dark`:
+Add two new chat-area gradient tokens (light + dark already covered by alpha):
 
 ```css
 :root {
-  --rel-romantic-bg: linear-gradient(135deg,
-    hsl(340 90% 70% / 0.08), hsl(0 84% 65% / 0.06), hsl(280 70% 65% / 0.08));
-  --rel-romantic-bg-active: linear-gradient(135deg,
-    hsl(340 90% 70% / 0.16), hsl(0 84% 65% / 0.12), hsl(280 70% 65% / 0.16));
-  --rel-royal-bg: linear-gradient(135deg,
-    hsl(230 50% 25% / 0.10), hsl(270 60% 35% / 0.08), hsl(43 80% 50% / 0.08));
-  --rel-royal-bg-active: linear-gradient(135deg,
-    hsl(230 50% 25% / 0.20), hsl(270 60% 35% / 0.16), hsl(43 80% 50% / 0.16));
+  --chat-romantic-bg: radial-gradient(ellipse at top,
+    hsl(340 90% 70% / 0.10), transparent 60%),
+    linear-gradient(180deg, hsl(0 84% 65% / 0.05), hsl(280 70% 65% / 0.08));
+  --chat-royal-bg: radial-gradient(ellipse at top,
+    hsl(270 60% 40% / 0.14), transparent 60%),
+    linear-gradient(180deg, hsl(230 60% 25% / 0.10), hsl(43 80% 50% / 0.08));
 }
 ```
 
-(Same tokens work for light/dark — values are alpha overlays on the existing card.)
-
 ### 2. `src/lib/relationship-themes.ts`
 
-Add a small helper map for the "themed" relationships only:
+Add a `chatBackgroundDecor` map (separate from inbox `relationshipDecor`) with:
+- `bgVar`: chat-area gradient CSS var
+- `microIcons`: array of LucideIcon (Heart, Sparkles for romantic; Crown, Gem, Sparkles for royal)
 
-```ts
-import { Heart, Sparkles, Crown, Gem, type LucideIcon } from 'lucide-react';
+### 3. `src/components/chat/ChatView.tsx` (around lines 862–947)
 
-export type RelationshipDecor = {
-  bgVar: string;          // CSS var name without var()
-  bgActiveVar: string;
-  microIcons: LucideIcon[]; // 2–3 corner icons
-};
+- Look up `chatDecor = relationship ? chatBackgroundDecor[relationship] : undefined`.
+- Wrap the message ScrollArea region in a `relative` container.
+- When `chatDecor` exists and `!isGroup`:
+  - Apply `style.backgroundImage = 'var(' + chatDecor.bgVar + ')'` on the outer chat container (alongside the existing `--chat-bg` color).
+  - Render a sibling decoration layer:
+    ```tsx
+    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
+      {/* 5-7 absolutely positioned <Icon> at varied top/left %, size 28-48px,
+          opacity 0.06-0.10, animate-pulse with staggered animationDuration 6-9s
+          and animationDelay 0-3s, color = relationship accent var */}
+    </div>
+    ```
+  - ScrollArea + smart replies + composer remain on top via existing stacking (decoration is behind because it's rendered first inside the flex column → use `z-0` on decoration and ensure ScrollArea wrapper gets `relative z-10`).
 
-export const relationshipDecor: Partial<Record<RelationshipType, RelationshipDecor>> = {
-  girlfriend: { bgVar: '--rel-romantic-bg', bgActiveVar: '--rel-romantic-bg-active',
-    microIcons: [Heart, Sparkles, Heart] },
-  boyfriend:  { bgVar: '--rel-romantic-bg', bgActiveVar: '--rel-romantic-bg-active',
-    microIcons: [Heart, Sparkles, Heart] },
-  husband:    { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',
-    microIcons: [Crown, Gem, Sparkles] },
-  wife:       { bgVar: '--rel-royal-bg',    bgActiveVar: '--rel-royal-bg-active',
-    microIcons: [Crown, Gem, Sparkles] },
-};
+### Layout sketch
+
+```text
+<div flex flex-col relative bg=chat-bg backgroundImage=chatDecor.bgVar>
+  <ChatHeader />
+  <div absolute inset-0 z-0 pointer-events-none>  ← icon watermarks
+    <Heart .../> <Sparkles .../> <Heart .../> ...
+  </div>
+  <ScrollArea relative z-10> messages </ScrollArea>
+  <smart replies relative z-10 />
+  <composer relative z-10 />
+</div>
 ```
-
-### 3. `src/components/chat/ConversationList.tsx`
-
-Inside the per-row IIFE (around lines 311–406):
-
-- Look up `decor = rel ? relationshipDecor[rel] : undefined`.
-- If `decor`, set `style.backgroundImage = 'var(' + (isActive ? decor.bgActiveVar : decor.bgVar) + ')'` on the row button (alongside the existing `borderLeft`).
-- Render a `<div className="pointer-events-none absolute inset-0 overflow-hidden rounded-xl" aria-hidden>` containing 3 absolutely positioned `<Icon className="absolute h-3 w-3 opacity-20 animate-pulse" style={{ animationDuration: '4s' }} />` placed at e.g. top-2 right-10, bottom-2 right-3, top-1/2 right-20.
-- Wrap row content in a `<span className="relative z-10 flex w-full items-center gap-3">` so the micro-icons sit behind text.
-- Hover keeps existing `hover:bg-muted/60` — gradient remains visible because muted is also low-alpha.
-
-No changes to `ChatHeader`, `ChatView`, or anything else. Group chats and non-themed relationships render exactly as today.
 
 ## Out of scope
 
-- No backend, RLS, schema, or trigger changes.
-- No ChatView / message-bubble theming.
-- Friend, best_friend, brother, sister rows: unchanged (already have accent ring + chip + badge from previous work).
-- No big emojis, no large decoration — strictly micro-textures (≤12px, ≤25% opacity).
+- Inbox / ConversationList — already themed in previous step, untouched.
+- Message bubble colors — keep current `theme-*` bubble tokens.
+- Group chats — no decoration.
+- Friend, best_friend, brother, sister chats — no background change.
+- No backend, RLS, or schema work.
 
 ## Files to edit
 
-1. `src/index.css` — add 4 gradient CSS variables.
-2. `src/lib/relationship-themes.ts` — add `relationshipDecor` map.
-3. `src/components/chat/ConversationList.tsx` — apply gradient + 3 corner micro-icons for direct rows whose relationship is in the decor map.
+1. `src/index.css` — add `--chat-romantic-bg`, `--chat-royal-bg`.
+2. `src/lib/relationship-themes.ts` — add `chatBackgroundDecor` map.
+3. `src/components/chat/ChatView.tsx` — apply gradient + decoration layer for romantic/royal direct chats.

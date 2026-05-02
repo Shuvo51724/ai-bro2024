@@ -62,6 +62,14 @@
     --rel-romantic-bg-active: linear-gradient(135deg, hsl(340 90% 70% / 0.20), hsl(0 84% 65% / 0.14), hsl(280 70% 65% / 0.20));
     --rel-royal-bg: linear-gradient(135deg, hsl(230 60% 35% / 0.14), hsl(270 60% 40% / 0.10), hsl(43 80% 50% / 0.10));
     --rel-royal-bg-active: linear-gradient(135deg, hsl(230 60% 35% / 0.26), hsl(270 60% 40% / 0.18), hsl(43 80% 50% / 0.18));
+
+    /* Chat-area background textures (BF/GF + Husband/Wife) */
+    --chat-romantic-bg:
+      radial-gradient(ellipse at top, hsl(340 90% 70% / 0.10), transparent 60%),
+      linear-gradient(180deg, hsl(0 84% 65% / 0.05), hsl(280 70% 65% / 0.08));
+    --chat-royal-bg:
+      radial-gradient(ellipse at top, hsl(270 60% 40% / 0.14), transparent 60%),
+      linear-gradient(180deg, hsl(230 60% 25% / 0.10), hsl(43 80% 50% / 0.08));
   }
 
   .dark {
