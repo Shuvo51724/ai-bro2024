@@ -1,12 +1,14 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { safeFormat } from '@/lib/date-utils';
-import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
+import { supabase } from '@/integrations/supabase/client';
+import { useToast } from '@/hooks/use-toast';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
 import { memo, useState, useRef, useEffect } from 'react';
 import ReactionPicker from './ReactionPicker';
@@ -34,6 +36,9 @@ export interface ChatMessage {
   status: MessageStatus;
   reply_to: string | null;
   is_deleted: boolean;
+  view_once_opened?: boolean | null;
+  view_once_opened_at?: string | null;
+  view_once_expires_at?: string | null;
 }
 
 interface SeenByUser {
