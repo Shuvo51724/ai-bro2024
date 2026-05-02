@@ -145,6 +145,12 @@ const MessageBubble = ({
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFired = useRef(false);
 
+  const { toast } = useToast();
+  const [voOpening, setVoOpening] = useState(false);
+  const [voUrl, setVoUrl] = useState<string | null>(null);
+  const [voLightboxOpen, setVoLightboxOpen] = useState(false);
+  const [voOpenedLocal, setVoOpenedLocal] = useState(false);
+
   const startLongPress = () => {
     longPressFired.current = false;
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
