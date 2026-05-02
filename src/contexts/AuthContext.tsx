@@ -161,6 +161,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     tick();
     const interval = setInterval(tick, HEARTBEAT_MS);
 
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
@@ -176,7 +177,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }, 60 * 1000);
       }
     };
-    let hideTimer: ReturnType<typeof setTimeout> | null = null;
 
     window.addEventListener('beforeunload', setOffline);
     window.addEventListener('pagehide', setOffline);
