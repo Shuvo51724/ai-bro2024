@@ -7,7 +7,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Send, Paperclip, X, Reply, Mic, Eye, Image as ImageIcon } from 'lucide-react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies } from '@/lib/relationship-themes';
+import { relationshipThemeClass, relationshipEmojis, relationshipSmartReplies, chatBackgroundDecor } from '@/lib/relationship-themes';
 import { compressImage } from '@/lib/image-utils';
 import { uploadWithProgress } from '@/lib/upload-utils';
 import { Progress } from '@/components/ui/progress';
