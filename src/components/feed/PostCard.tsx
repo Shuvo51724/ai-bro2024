@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { MessageCircle, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
@@ -37,11 +37,13 @@ const PostCard = ({ post }: { post: FeedPost }) => {
   const isMine = user?.id === post.user_id;
   const media = post.media.length ? post.media : [{ url: post.media_url, type: post.media_type, duration_seconds: post.duration_seconds }];
 
-  // Track current slide
-  if (api) {
-    api.off('select', () => {});
-    api.on('select', () => setCurrent(api.selectedScrollSnap()));
-  }
+  useEffect(() => {
+    if (!api) return;
+    const onSelect = () => setCurrent(api.selectedScrollSnap());
+    onSelect();
+    api.on('select', onSelect);
+    return () => { api.off('select', onSelect); };
+  }, [api]);
 
   const handleReact = async (emoji: string) => {
     if (!user) return;
