@@ -50,6 +50,93 @@ const StoryViewersSheet = ({
     return () => { cancelled = true; };
   }, [open, storyId]);
 
+  // Realtime: keep viewers list in sync with reactions and new views
+  useEffect(() => {
+    if (!open || !storyId) return;
+
+    const ensureProfile = async (userId: string): Promise<{ username: string; avatar_url: string | null }> => {
+      const { data } = await supabase
+        .from('profiles')
+        .select('username, avatar_url')
+        .eq('user_id', userId)
+        .maybeSingle();
+      return {
+        username: (data as any)?.username ?? 'Unknown',
+        avatar_url: (data as any)?.avatar_url ?? null,
+      };
+    };
+
+    const channel = supabase
+      .channel(`story-viewers-${storyId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'story_reactions', filter: `story_id=eq.${storyId}` },
+        async (payload) => {
+          const newRow: any = payload.new;
+          const oldRow: any = payload.old;
+
+          if (payload.eventType === 'DELETE') {
+            const uid = oldRow?.user_id;
+            if (!uid) return;
+            setViewers((prev) => prev.map((v) => (v.user_id === uid ? { ...v, emoji: null } : v)));
+            return;
+          }
+
+          const uid = newRow?.user_id;
+          const emoji = newRow?.emoji ?? null;
+          if (!uid) return;
+
+          let exists = false;
+          setViewers((prev) => {
+            exists = prev.some((v) => v.user_id === uid);
+            if (!exists) return prev;
+            return prev.map((v) => (v.user_id === uid ? { ...v, emoji } : v));
+          });
+
+          if (!exists) {
+            const profile = await ensureProfile(uid);
+            setViewers((prev) => {
+              if (prev.some((v) => v.user_id === uid)) {
+                return prev.map((v) => (v.user_id === uid ? { ...v, emoji } : v));
+              }
+              return [
+                { user_id: uid, username: profile.username, avatar_url: profile.avatar_url, viewed_at: new Date().toISOString(), emoji },
+                ...prev,
+              ];
+            });
+          }
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'story_views', filter: `story_id=eq.${storyId}` },
+        async (payload) => {
+          const row: any = payload.new;
+          const uid = row?.viewer_id;
+          if (!uid) return;
+          let exists = false;
+          setViewers((prev) => {
+            exists = prev.some((v) => v.user_id === uid);
+            return prev;
+          });
+          if (exists) return;
+          const profile = await ensureProfile(uid);
+          setViewers((prev) => {
+            if (prev.some((v) => v.user_id === uid)) return prev;
+            return [
+              { user_id: uid, username: profile.username, avatar_url: profile.avatar_url, viewed_at: row.viewed_at ?? new Date().toISOString(), emoji: null },
+              ...prev,
+            ];
+          });
+        },
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [open, storyId]);
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="bottom" className="max-h-[70vh] overflow-y-auto">
