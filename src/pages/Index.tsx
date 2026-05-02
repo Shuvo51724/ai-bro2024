@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useGlobalMessageNotifications } from "@/hooks/useGlobalMessageNotifications";
 import { AudioCallProvider } from "@/contexts/AudioCallContext";
 import CallOverlay from "@/components/chat/CallOverlay";
+import AppShell from "@/components/layout/AppShell";
 
 const Index = () => {
   const { user, isLoading, isAdmin } = useAuth();
@@ -36,7 +37,8 @@ const Index = () => {
 
   return (
     <AudioCallProvider>
-      <div className="flex h-[100dvh] bg-background overflow-hidden">
+      <AppShell hideMobileTabs={!!activeConversation}>
+      <div className="flex h-full bg-background overflow-hidden">
         {/* Left sidebar */}
         <div
           className={cn(
@@ -78,6 +80,7 @@ const Index = () => {
         </div>
       </div>
       <CallOverlay />
+      </AppShell>
     </AudioCallProvider>
   );
 };
