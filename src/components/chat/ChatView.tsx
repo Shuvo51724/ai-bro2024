@@ -568,6 +568,34 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     }
   };
 
+  const handleViewOnceUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    if (!file.type.startsWith('image/')) {
+      toast({ title: 'Only images are supported for view-once', variant: 'destructive' });
+      if (viewOnceInputRef.current) viewOnceInputRef.current.value = '';
+      return;
+    }
+    const uploadFile = await compressImage(file);
+    const path = `${user.id}/vo-${Date.now()}-${uploadFile.name}`;
+    setUploadProgress({ name: file.name, percent: 0 });
+    try {
+      const { publicUrl } = await uploadWithProgress(
+        'message-attachments',
+        path,
+        uploadFile,
+        (p) => setUploadProgress({ name: file.name, percent: p.percent })
+      );
+      const expires = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      await sendMessage(file.name, 'view_once_image', publicUrl, file.name, { view_once_expires_at: expires });
+    } catch (err: any) {
+      toast({ title: 'Upload failed', description: err?.message || 'Unknown error', variant: 'destructive' });
+    } finally {
+      setUploadProgress(null);
+      if (viewOnceInputRef.current) viewOnceInputRef.current.value = '';
+    }
+  };
+
   const handleUnsend = useCallback(async (msgId: string) => {
     await supabase.from('messages').update({ is_deleted: true, content: null, file_url: null, file_name: null }).eq('id', msgId);
   }, []);
