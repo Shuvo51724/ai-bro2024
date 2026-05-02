@@ -1,49 +1,136 @@
 ## Goal
 
-Show the current relationship type (Friend, Best Friend, Brother, Sister, Girlfriend, Boyfriend, Husband, Wife) as a visible label/badge in the direct-chat header, so users can see the active "mode" at a glance instead of having to open the Settings popover.
+Make the inbox (ConversationList) reflect each direct chat's relationship state in a simple, unique, glanceable way — and add a small Lucide "icon texture" per relationship type that decorates the conversation row.
 
-## Where it goes
+Group chats are unaffected (no relationship concept).
 
-In `src/components/chat/ChatHeader.tsx`, inside the direct-chat (`!isGroup`) branch, render a small pill/badge next to the username (or just under it, alongside the online/last-seen subtitle).
+## Visual concept (simple + unique)
+
+Each direct conversation row gets:
+
+1. **Relationship icon badge** — a tiny circular badge pinned to the bottom-right of the avatar (replacing the spot used today only for the green online dot). Online dot moves to top-right so both can coexist cleanly.
+   - Friend → `Smile`
+   - Best Friend → `Sparkles`
+   - Brother → `Shield`
+   - Sister → `Flower2`
+   - Girlfriend → `Heart` (filled)
+   - Boyfriend → `Heart` (filled)
+   - Husband → `Crown`
+   - Wife → `Crown`
+2. **Relationship-tinted avatar ring** — 2px ring around the avatar in the relationship's accent color (one HSL token per relationship). Subtle, no glow on idle.
+3. **Hairline accent stripe on hover/active** — a 2px left border on the row in the same accent color so the active conversation feels "themed" without overwhelming the inbox.
+4. **Relationship label chip next to the name** — a tiny pill (e.g. "❤ GF", "👑 Wife", "✦ Best") using the same accent color at low opacity. Single token, ~10px, never wraps. Hidden on group chats.
+
+Everything stays inside the existing row layout — no size jumps, no new sections, no extra rows.
 
 ```text
-[avatar]  username                    [bell] [profile] [call] [⚙]
-          • Online  · ❤️ Girlfriend
+[ avatar•ring ]   Username  [GF]                12m
+   (♥ badge)      Last message preview...
 ```
 
-## Design
+## Accent tokens (added to index.css)
 
-- Small rounded pill, indigo-tinted (`bg-primary/15 text-primary`), 10–11px text, matching the ChatVibe theme.
-- Content: relationship emoji (first from `relationshipEmojis[relationship]`) + `relationshipLabels[relationship]` (e.g. "❤️ Girlfriend").
-- Clicking the pill opens the same relationship Settings popover that the gear icon already controls (reuse `onShowRelSettings(true)`), so it doubles as a quick switcher.
-- Hidden for group chats (no relationship concept there).
-- Truncates gracefully on narrow mobile widths; on very small screens show emoji + short label only.
+One HSL pair per relationship, used for ring color, badge bg, chip bg/text, and hover stripe:
 
-## Implementation details
+```css
+:root {
+  --rel-friend: 217 91% 60%;        /* sky blue */
+  --rel-best-friend: 271 91% 65%;   /* violet */
+  --rel-brother: 199 89% 48%;       /* cyan */
+  --rel-sister: 330 81% 70%;        /* pink */
+  --rel-girlfriend: 0 84% 65%;      /* rose */
+  --rel-boyfriend: 14 90% 60%;      /* coral */
+  --rel-husband: 43 96% 56%;        /* gold */
+  --rel-wife: 43 96% 56%;           /* gold */
+}
+```
 
-1. `ChatHeader.tsx`
-   - Import `relationshipLabels` and `relationshipEmojis` (already imports `relationshipLabels`).
-   - In the direct-chat block, add a clickable badge between the username row and the status subtitle, e.g.:
-     ```tsx
-     <button
-       onClick={() => onShowRelSettings(true)}
-       className="inline-flex items-center gap-1 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/25 transition-colors"
-     >
-       <span>{relationshipEmojis[relationship][0]}</span>
-       <span className="truncate max-w-[90px]">{relationshipLabels[relationship]}</span>
-     </button>
-     ```
-   - Place it inline with the status text (so the subtitle row reads: `Online · [Girlfriend pill]`) or on its own line above it — pick inline for compactness.
-   - Skip rendering when `isGroup` is true.
+Used as `hsl(var(--rel-x) / 0.15)` for backgrounds, `hsl(var(--rel-x))` for rings/icons.
 
-2. No backend, RLS, hook, or API changes. Purely presentational.
+## Data flow (simple, one extra query)
+
+In `ConversationList.tsx`, after `get_conversation_summaries` returns, run a single fetch:
+
+```ts
+supabase.from('contacts').select('contact_id, relationship').eq('user_id', user.id)
+```
+
+Build a `Map<string, RelationshipType>` from `contact_id → relationship` and attach `relationship` onto each direct `ConversationItem` (default `'friend'` if missing). No RLS changes (existing "Users can view their own contacts" policy already covers it).
+
+Refetch this map alongside conversations on the existing 45s interval and on the realtime channel that already triggers `fetchConversations`. Also subscribe to `postgres_changes` on `contacts` filtered to `user_id=eq.${user.id}` so a relationship change in ChatView updates the inbox row instantly.
+
+## New helper
+
+Extend `src/lib/relationship-themes.ts` with:
+
+```ts
+import { Smile, Sparkles, Shield, Flower2, Heart, Crown } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+
+export const relationshipIcon: Record<RelationshipType, LucideIcon> = {
+  friend: Smile,
+  best_friend: Sparkles,
+  brother: Shield,
+  sister: Flower2,
+  girlfriend: Heart,
+  boyfriend: Heart,
+  husband: Crown,
+  wife: Crown,
+};
+
+export const relationshipAccentVar: Record<RelationshipType, string> = {
+  friend: '--rel-friend',
+  best_friend: '--rel-best-friend',
+  brother: '--rel-brother',
+  sister: '--rel-sister',
+  girlfriend: '--rel-girlfriend',
+  boyfriend: '--rel-boyfriend',
+  husband: '--rel-husband',
+  wife: '--rel-wife',
+};
+
+export const relationshipShortLabel: Record<RelationshipType, string> = {
+  friend: 'Friend', best_friend: 'Best', brother: 'Bro', sister: 'Sis',
+  girlfriend: 'GF', boyfriend: 'BF', husband: 'Husband', wife: 'Wife',
+};
+```
+
+## Row rendering changes (ConversationList.tsx)
+
+For direct conversations only:
+
+- Wrap `<Avatar>` in a `<div>` with inline style `boxShadow: 'inset 0 0 0 2px hsl(var(--rel-x))'` or apply `ring-2` via a small helper `style={{ '--tw-ring-color': 'hsl(var(--rel-x))' }}`.
+- Add a 16x16 absolute icon badge bottom-right of avatar:
+  ```tsx
+  <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-card"
+        style={{ background: 'hsl(var(--rel-x))' }}>
+    <RelIcon className="h-2.5 w-2.5 text-white" />
+  </span>
+  ```
+- Move the green online dot to `-top-0.5 -right-0.5` so both are visible without overlap.
+- Add a chip after the username:
+  ```tsx
+  <span className="rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide"
+        style={{ background: 'hsl(var(--rel-x) / 0.18)', color: 'hsl(var(--rel-x))' }}>
+    {relationshipShortLabel[rel]}
+  </span>
+  ```
+- Add a 2px left accent stripe to the row when active or on hover:
+  ```tsx
+  <button style={{ borderLeft: `2px solid ${active ? 'hsl(var(--rel-x))' : 'transparent'}` }} ...>
+  ```
+
+All inline `style` colors come from the accent var so themes stay centralized.
 
 ## Out of scope
 
-- No changes to how relationship is stored, synced, or themed.
-- No change to the existing gear-icon Settings popover; the new badge simply opens the same popover.
-- No group-chat label.
+- No backend, RLS, or schema changes.
+- Group conversations: unchanged.
+- ChatView, ChatHeader, MessageBubble: unchanged.
+- No animation/glow effects (keeping it simple per the request).
 
 ## Files to edit
 
-- `src/components/chat/ChatHeader.tsx`
+- `src/lib/relationship-themes.ts` — add `relationshipIcon`, `relationshipAccentVar`, `relationshipShortLabel`.
+- `src/index.css` — add the 8 `--rel-*` tokens under `:root`.
+- `src/components/chat/ConversationList.tsx` — fetch contacts, attach `relationship` to direct items, render ring + icon badge + label chip + active stripe; reposition online dot; add realtime subscription on `contacts`.

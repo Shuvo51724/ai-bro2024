@@ -1,4 +1,5 @@
 import type { Database } from '@/integrations/supabase/types';
+import { Smile, Sparkles, Shield, Flower2, Heart, Crown, type LucideIcon } from 'lucide-react';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -44,4 +45,37 @@ export const relationshipSmartReplies: Record<RelationshipType, string[]> = {
   boyfriend: ['Miss you ❤️', 'Thinking of you', 'Can\'t wait to see you', 'Love you! 😘'],
   husband: ['Coming home soon?', 'Love you ❤️', 'Dinner\'s ready!', 'Miss you darling'],
   wife: ['Coming home soon?', 'Love you ❤️', 'What should we eat?', 'Miss you darling'],
+};
+
+export const relationshipIcon: Record<RelationshipType, LucideIcon> = {
+  friend: Smile,
+  best_friend: Sparkles,
+  brother: Shield,
+  sister: Flower2,
+  girlfriend: Heart,
+  boyfriend: Heart,
+  husband: Crown,
+  wife: Crown,
+};
+
+export const relationshipAccentVar: Record<RelationshipType, string> = {
+  friend: '--rel-friend',
+  best_friend: '--rel-best-friend',
+  brother: '--rel-brother',
+  sister: '--rel-sister',
+  girlfriend: '--rel-girlfriend',
+  boyfriend: '--rel-boyfriend',
+  husband: '--rel-husband',
+  wife: '--rel-wife',
+};
+
+export const relationshipShortLabel: Record<RelationshipType, string> = {
+  friend: 'Friend',
+  best_friend: 'Best',
+  brother: 'Bro',
+  sister: 'Sis',
+  girlfriend: 'GF',
+  boyfriend: 'BF',
+  husband: 'Husband',
+  wife: 'Wife',
 };
