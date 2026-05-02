@@ -846,6 +846,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         showRelSettings={showRelSettings}
         onShowRelSettings={setShowRelSettings}
         conversationId={conversationId}
+        recipientOnline={recipientOnline}
+        recipientStatusText={headerStatusText}
       />
 
       {/* Messages */}
