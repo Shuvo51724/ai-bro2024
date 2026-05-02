@@ -15,6 +15,14 @@ import CreateGroupDialog from './CreateGroupDialog';
 import UserProfileSheet from './UserProfileSheet';
 import PinLockDialog from './PinLockDialog';
 import { useToast } from '@/hooks/use-toast';
+import {
+  relationshipIcon,
+  relationshipAccentVar,
+  relationshipShortLabel,
+} from '@/lib/relationship-themes';
+import type { Database } from '@/integrations/supabase/types';
+
+type RelationshipType = Database['public']['Enums']['relationship_type'];
 
 interface ConversationItem {
   id: string;
@@ -23,6 +31,7 @@ interface ConversationItem {
   avatarUrl?: string | null;
   isHidden?: boolean;
   isLocked?: boolean;
+  relationship?: RelationshipType;
   otherUser?: {
     user_id: string;
     username: string;
@@ -65,7 +74,10 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
 
     // Single round-trip via SECURITY DEFINER RPC. This replaces ~5 separate
     // queries and works the same in preview, localhost, and self-hosting.
-    const { data, error } = await supabase.rpc('get_conversation_summaries' as any);
+    const [{ data, error }, contactsRes] = await Promise.all([
+      supabase.rpc('get_conversation_summaries' as any),
+      supabase.from('contacts').select('contact_id, relationship').eq('user_id', user.id),
+    ]);
     if (error) {
       console.error('[chat-list] bootstrap failed', error);
       toast({
@@ -74,6 +86,10 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         variant: 'destructive',
       });
       return;
+    }
+    const nextRelMap: Record<string, RelationshipType> = {};
+    for (const row of (contactsRes.data as any[] | null) || []) {
+      nextRelMap[row.contact_id] = row.relationship as RelationshipType;
     }
     const rows = (data as any[]) || [];
     const items: ConversationItem[] = [];
@@ -94,10 +110,13 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
           lastMessage: row.last_message || undefined,
         });
       } else if (others.length) {
+        const partner = others[0];
+        const rel = (partner && nextRelMap[partner.user_id]) || 'friend';
         items.push({
           id: row.id,
           type: 'direct',
-          otherUser: others[0],
+          otherUser: partner,
+          relationship: rel,
           isHidden: !!row.is_hidden,
           isLocked: !!row.is_locked,
           lastMessage: row.last_message || undefined,
@@ -142,10 +161,30 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     // Self-healing periodic refetch so presence dots recover from missed events.
     const refresh = setInterval(fetchConversations, 45 * 1000);
 
+    // Live-update relationship chip when user changes a relationship in ChatView.
+    const contactsChannel = supabase
+      .channel('conversations-contacts')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'contacts', filter: `user_id=eq.${user!.id}` },
+        (payload) => {
+          const row = (payload.new || payload.old) as { contact_id: string } | null;
+          if (!row?.contact_id) return;
+          const newRel = (payload.new as any)?.relationship as RelationshipType | undefined;
+          setConversations((prev) => prev.map((c) =>
+            c.type === 'direct' && c.otherUser?.user_id === row.contact_id
+              ? { ...c, relationship: newRel ?? 'friend' }
+              : c,
+          ));
+        },
+      )
+      .subscribe();
+
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
       supabase.removeChannel(presenceChannel);
+      supabase.removeChannel(contactsChannel);
       clearInterval(refresh);
     };
   }, [user, fetchConversations]);
@@ -269,6 +308,16 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         <div className="px-2 pb-[calc(env(safe-area-inset-bottom)+72px)] md:pb-2">
           {filtered.map((conv) => (
             <div key={conv.id} className="group relative">
+              {(() => {
+                const rel = conv.type === 'direct' ? (conv.relationship || 'friend') : null;
+                const accent = rel ? `hsl(var(${relationshipAccentVar[rel]}))` : 'transparent';
+                const RelIcon = rel ? relationshipIcon[rel] : null;
+                const isActive = activeConversation === conv.id;
+                const isOnline = conv.type === 'direct' && !!conv.otherUser && (
+                  conv.otherUser.is_online ||
+                  (!!conv.otherUser.last_seen && Date.now() - Date.parse(conv.otherUser.last_seen) < 90 * 1000)
+                );
+                return (
               <button
                 onClick={() => {
                   if (conv.isLocked && !showHidden) return;
@@ -281,9 +330,10 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                   }
                   onSelectConversation(conv.id);
                 }}
+                style={rel ? { borderLeft: `2px solid ${isActive ? accent : 'transparent'}` } : undefined}
                 className={cn(
                   'flex w-full items-center gap-3 rounded-xl p-3 text-left transition-all hover:bg-muted/60',
-                  activeConversation === conv.id && 'bg-primary/15 text-foreground shadow-sm'
+                  isActive && 'bg-primary/10 text-foreground shadow-sm'
                 )}
               >
                 <div className="relative">
@@ -293,26 +343,50 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                     </div>
                   ) : (
                     <>
-                      <Avatar className="h-12 w-12">
+                      <Avatar
+                        className="h-12 w-12"
+                        style={{ boxShadow: `0 0 0 2px ${accent}, 0 0 0 4px hsl(var(--card))` }}
+                      >
                         <AvatarImage src={conv.otherUser?.avatar_url || ''} />
                         <AvatarFallback className="bg-secondary text-secondary-foreground">
                           {conv.otherUser?.username.charAt(0).toUpperCase()}
                         </AvatarFallback>
                       </Avatar>
-                      {conv.otherUser && (conv.otherUser.is_online || (
-                        !!conv.otherUser.last_seen &&
-                        Date.now() - Date.parse(conv.otherUser.last_seen) < 90 * 1000
-                      )) && (
-                        <span className="absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full border-2 border-card bg-online" />
+                      {isOnline && (
+                        <span className="absolute -top-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card bg-online" />
+                      )}
+                      {RelIcon && (
+                        <span
+                          className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-card"
+                          style={{ background: accent }}
+                          title={relationshipShortLabel[rel!]}
+                        >
+                          <RelIcon
+                            className="h-2.5 w-2.5 text-white"
+                            strokeWidth={2.5}
+                            fill={rel === 'girlfriend' || rel === 'boyfriend' ? 'currentColor' : 'none'}
+                          />
+                        </span>
                       )}
                     </>
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <p className="font-medium text-sm text-foreground truncate flex items-center gap-1.5">
-                      {getDisplayName(conv)}
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-medium text-sm text-foreground truncate flex items-center gap-1.5 min-w-0">
+                      <span className="truncate">{getDisplayName(conv)}</span>
                       {conv.isLocked && <Lock className="h-3 w-3 text-muted-foreground" />}
+                      {rel && (
+                        <span
+                          className="shrink-0 rounded-full px-1.5 py-px text-[9px] font-semibold uppercase tracking-wide"
+                          style={{
+                            background: `hsl(var(${relationshipAccentVar[rel]}) / 0.18)`,
+                            color: accent,
+                          }}
+                        >
+                          {relationshipShortLabel[rel]}
+                        </span>
+                      )}
                     </p>
                     {conv.lastMessage && (
                       <span className="text-[10px] text-muted-foreground whitespace-nowrap">
@@ -328,6 +402,8 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                   </p>
                 </div>
               </button>
+                );
+              })()}
 
               {/* Context menu */}
               <div className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity">
