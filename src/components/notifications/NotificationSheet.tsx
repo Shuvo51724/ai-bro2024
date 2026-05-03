@@ -24,6 +24,7 @@ const typeIcon = (type: AppNotification['type']) => {
     case 'story_view': return Eye;
     case 'story_reaction': return Smile;
     case 'message_mention': return AtSign;
+    case 'comment_reaction': return Smile;
   }
 };
 
@@ -35,6 +36,7 @@ const typeText = (n: AppNotification) => {
     case 'story_view': return `${who} viewed your story`;
     case 'story_reaction': return `${who} reacted ${n.emoji ?? '❤️'} to your story`;
     case 'message_mention': return `${who} mentioned you`;
+    case 'comment_reaction': return `${who} reacted ${n.emoji ?? '❤️'} to your comment`;
   }
 };
 
@@ -48,7 +50,7 @@ const NotificationSheet = ({ open, onOpenChange, notifications, loading, onMarkR
   const handleClick = (n: AppNotification) => {
     if (!n.read) onMarkRead(n.id);
     onOpenChange(false);
-    if (n.type === 'post_like' || n.type === 'post_comment') {
+    if (n.type === 'post_like' || n.type === 'post_comment' || n.type === 'comment_reaction') {
       navigate(`/feed?post=${n.post_id}`);
     } else if (n.type === 'story_view' || n.type === 'story_reaction') {
       navigate('/');

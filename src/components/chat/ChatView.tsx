@@ -119,7 +119,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     const oldest = messages[0];
     const { data, error } = await supabase
       .from('messages')
-      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted, view_once_opened, view_once_opened_at, view_once_expires_at')
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted, view_once_opened, view_once_opened_at, view_once_expires_at, edited_at')
       .eq('conversation_id', conversationId)
       .lt('created_at', oldest.created_at)
       .order('created_at', { ascending: false })
@@ -483,7 +483,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
         reply_to: replyId,
         ...(extra?.view_once_expires_at ? { view_once_expires_at: extra.view_once_expires_at } : {}),
       })
-      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted, view_once_opened, view_once_opened_at, view_once_expires_at')
+      .select('id, content, sender_id, created_at, message_type, file_url, file_name, status, reply_to, is_deleted, view_once_opened, view_once_opened_at, view_once_expires_at, edited_at')
       .single();
 
     if (error) {

@@ -1,33 +1,48 @@
-# Add Reply Option to Feed Comments
+# Edit/Delete Comments + Reactions + Chat Message Editing
 
-Enable users to reply to comments on feed posts, creating a threaded conversation under each parent comment.
+Three related improvements:
 
-## Database
+## 1. Edit & delete own feed comments and replies
 
-Add a migration that extends `post_comments`:
-- `parent_id uuid REFERENCES public.post_comments(id) ON DELETE CASCADE` (nullable — null = top-level comment)
-- Index on `(post_id, parent_id, created_at)` for fast thread loading
-- Keep existing RLS policies (they already cover insert/select/delete by user); replies inherit the same rules
+`post_comments` already has `updated_at` and the existing RLS lets users update/delete their own rows. UI changes only:
 
-The `notify_post_comment` trigger already notifies the post owner. We'll extend it so when `parent_id` is set, the parent comment's author also gets a notification (skip if replying to self or if already the post owner being notified).
+- In `CommentsSheet.tsx`, add a small action row on every comment I own: **Edit**, **Delete** (replaces the standalone trash icon).
+- Edit toggles the comment text into an inline `Input` with Save / Cancel buttons; Save calls `update({ content, updated_at: now() }).eq('id', c.id)`.
+- Show a subtle "edited" tag next to the timestamp when `updated_at` is meaningfully newer than `created_at` (>2s diff).
+- Realtime: add an `UPDATE` listener on `post_comments` filtered by `post_id` to patch the local list.
 
-## CommentsSheet UI (`src/components/feed/CommentsSheet.tsx`)
+## 2. Emoji reactions on feed comments and replies
 
-- Fetch all comments for the post (existing query) and group them in-memory: top-level list + a `Map<parentId, Comment[]>` of replies.
-- Render top-level comments as today. Beneath each, render its replies indented (left padding + a thin border-l) with smaller avatars.
-- Each comment gets a "Reply" button next to the timestamp.
-- Tapping Reply sets a `replyingTo` state `{ id, username }`; the composer at the bottom shows a small chip "Replying to @username ✕" above the input. Sending inserts with `parent_id = replyingTo.id` and prefills `@username ` if not already present.
-- Clearing the chip cancels reply mode and reverts to top-level comment.
-- Realtime INSERT/DELETE handlers updated to also handle replies (they already use post_id filter, so just re-group on state change).
-- Long reply threads: collapse replies past the first 2 behind a "View N more replies" toggle per thread.
+New table `public.post_comment_reactions`:
+- `id uuid pk`, `comment_id uuid → post_comments(id) on delete cascade`, `user_id uuid not null`, `emoji text not null`, `created_at timestamptz default now()`, unique `(comment_id, user_id)` (one reaction per user per comment; switching emoji updates the row).
+- RLS: `SELECT` for any authenticated; `INSERT/UPDATE/DELETE` only when `auth.uid() = user_id`.
 
-## Feed count
+Notification trigger: when someone reacts to a comment, notify the comment author (skip self-react). Reuse the existing `notifications` table with a new `type = 'comment_reaction'`.
 
-`comment_count` in `useFeed` counts every row in `post_comments` for a post — replies will naturally count toward the total, which matches typical social-app behavior. No change needed.
+UI in `CommentsSheet.tsx`:
+- Fetch all reactions for the post's comments (`in('comment_id', ids)`) on open and via realtime.
+- Render a reactions row beneath each comment/reply: aggregated chips like `❤️ 3`, `🔥 2`, with my chip highlighted.
+- Add a tiny `Smile` button next to the Reply button that opens a small popover with a fixed set: ❤️ 😂 🔥 👍 😮 😢. Tapping toggles my reaction (insert / update emoji / delete if same).
+- Notification handling: extend `useNotifications` / `NotificationSheet` rendering to display a friendly line for `comment_reaction` (no schema change, just label).
+
+## 3. Edit own chat text messages
+
+`messages` already has `updated_at` and an RLS policy "Users can unsend their own messages" covering UPDATE by sender. We will:
+
+- Add an `edited_at timestamptz null` column to `messages` (mirrors `posts.edited_at`) so we can distinguish edits from server-side `updated_at` bumps used by other flows.
+- In `MessageBubble.tsx`, add an **Edit** item to the dropdown menu for the sender, only when `message_type = 'text'` and `!is_deleted`. Clicking switches the bubble into an inline editor (textarea + Save / Cancel). Save calls `update({ content: trimmed, edited_at: now() }).eq('id', msg.id)` (sender check already enforced by RLS).
+- Show a small "· edited" tag next to the timestamp when `edited_at` is set.
+- Extend the `ChatMessage` interface with `edited_at: string | null` and propagate it through `ChatView.tsx` and the realtime UPDATE handler (which already refetches/patches the message). Bootstrap RPC `get_chat_bootstrap` returns the whole row, so `edited_at` flows through automatically.
 
 ## Files
 
-- new: `supabase/migrations/<timestamp>_post_comment_replies.sql`
-- edit: `src/components/feed/CommentsSheet.tsx`
+Migration:
+- `supabase/migrations/<ts>_comment_reactions_and_edit.sql`: create `post_comment_reactions` + RLS + `notify_comment_reaction` trigger; add `messages.edited_at`.
 
-No changes to `PostCard.tsx`, `useFeed.ts`, or types beyond what Supabase regenerates.
+Edits:
+- `src/components/feed/CommentsSheet.tsx` — edit/delete + reactions UI, realtime listeners.
+- `src/components/chat/MessageBubble.tsx` — edit menu item + inline editor + "edited" tag.
+- `src/components/chat/ChatView.tsx` — pass `edited_at` through (no logic change beyond the type).
+- `src/components/notifications/NotificationSheet.tsx` — render `comment_reaction` line.
+
+No changes needed to `useFeed` (counts are unaffected).

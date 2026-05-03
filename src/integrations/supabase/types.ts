@@ -283,6 +283,7 @@ export type Database = {
           conversation_id: string
           created_at: string
           deleted_by: string | null
+          edited_at: string | null
           file_name: string | null
           file_url: string | null
           id: string
@@ -301,6 +302,7 @@ export type Database = {
           conversation_id: string
           created_at?: string
           deleted_by?: string | null
+          edited_at?: string | null
           file_name?: string | null
           file_url?: string | null
           id?: string
@@ -319,6 +321,7 @@ export type Database = {
           conversation_id?: string
           created_at?: string
           deleted_by?: string | null
+          edited_at?: string | null
           file_name?: string | null
           file_url?: string | null
           id?: string
@@ -436,6 +439,38 @@ export type Database = {
           user_id?: string
         }
         Relationships: []
+      }
+      post_comment_reactions: {
+        Row: {
+          comment_id: string
+          created_at: string
+          emoji: string
+          id: string
+          user_id: string
+        }
+        Insert: {
+          comment_id: string
+          created_at?: string
+          emoji: string
+          id?: string
+          user_id: string
+        }
+        Update: {
+          comment_id?: string
+          created_at?: string
+          emoji?: string
+          id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_comment_reactions_comment_id_fkey"
+            columns: ["comment_id"]
+            isOneToOne: false
+            referencedRelation: "post_comments"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       post_comments: {
         Row: {
