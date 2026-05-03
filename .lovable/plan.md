@@ -1,80 +1,33 @@
-## Goal
+# Add Reply Option to Feed Comments
 
-Apply subtle, relationship-themed **background textures** inside the chat message area (ChatView only) — not the inbox, not message bubbles, not functionality.
+Enable users to reply to comments on feed posts, creating a threaded conversation under each parent comment.
 
-- **Boyfriend / Girlfriend** → soft romantic gradient (pink → red → purple) + faint floating heart / kiss / sparkle SVG watermarks.
-- **Husband / Wife** → deep royal gradient (navy → royal purple → soft gold) + faint crown / ring / sparkle SVG watermarks.
-- All other relationships and group chats: unchanged.
+## Database
 
-## Visual rules
+Add a migration that extends `post_comments`:
+- `parent_id uuid REFERENCES public.post_comments(id) ON DELETE CASCADE` (nullable — null = top-level comment)
+- Index on `(post_id, parent_id, created_at)` for fast thread loading
+- Keep existing RLS policies (they already cover insert/select/delete by user); replies inherit the same rules
 
-- Gradient overlay sits behind messages with very low opacity (≤ 15%). Text stays fully readable.
-- Decorative icon layer: 5–7 inline SVGs (Lucide-equivalent paths) absolutely positioned across the scroll area, sized 28–48px, opacity 0.05–0.10, slow `animate-pulse` (6–8s, staggered delays). `pointer-events-none aria-hidden`.
-- No layout shift, no perf cost — pure CSS + a single fixed decoration `<div>`.
+The `notify_post_comment` trigger already notifies the post owner. We'll extend it so when `parent_id` is set, the parent comment's author also gets a notification (skip if replying to self or if already the post owner being notified).
 
-## Implementation
+## CommentsSheet UI (`src/components/feed/CommentsSheet.tsx`)
 
-### 1. `src/index.css`
+- Fetch all comments for the post (existing query) and group them in-memory: top-level list + a `Map<parentId, Comment[]>` of replies.
+- Render top-level comments as today. Beneath each, render its replies indented (left padding + a thin border-l) with smaller avatars.
+- Each comment gets a "Reply" button next to the timestamp.
+- Tapping Reply sets a `replyingTo` state `{ id, username }`; the composer at the bottom shows a small chip "Replying to @username ✕" above the input. Sending inserts with `parent_id = replyingTo.id` and prefills `@username ` if not already present.
+- Clearing the chip cancels reply mode and reverts to top-level comment.
+- Realtime INSERT/DELETE handlers updated to also handle replies (they already use post_id filter, so just re-group on state change).
+- Long reply threads: collapse replies past the first 2 behind a "View N more replies" toggle per thread.
 
-Add two new chat-area gradient tokens (light + dark already covered by alpha):
+## Feed count
 
-```css
-:root {
-  --chat-romantic-bg: radial-gradient(ellipse at top,
-    hsl(340 90% 70% / 0.10), transparent 60%),
-    linear-gradient(180deg, hsl(0 84% 65% / 0.05), hsl(280 70% 65% / 0.08));
-  --chat-royal-bg: radial-gradient(ellipse at top,
-    hsl(270 60% 40% / 0.14), transparent 60%),
-    linear-gradient(180deg, hsl(230 60% 25% / 0.10), hsl(43 80% 50% / 0.08));
-}
-```
+`comment_count` in `useFeed` counts every row in `post_comments` for a post — replies will naturally count toward the total, which matches typical social-app behavior. No change needed.
 
-### 2. `src/lib/relationship-themes.ts`
+## Files
 
-Add a `chatBackgroundDecor` map (separate from inbox `relationshipDecor`) with:
-- `bgVar`: chat-area gradient CSS var
-- `microIcons`: array of LucideIcon (Heart, Sparkles for romantic; Crown, Gem, Sparkles for royal)
+- new: `supabase/migrations/<timestamp>_post_comment_replies.sql`
+- edit: `src/components/feed/CommentsSheet.tsx`
 
-### 3. `src/components/chat/ChatView.tsx` (around lines 862–947)
-
-- Look up `chatDecor = relationship ? chatBackgroundDecor[relationship] : undefined`.
-- Wrap the message ScrollArea region in a `relative` container.
-- When `chatDecor` exists and `!isGroup`:
-  - Apply `style.backgroundImage = 'var(' + chatDecor.bgVar + ')'` on the outer chat container (alongside the existing `--chat-bg` color).
-  - Render a sibling decoration layer:
-    ```tsx
-    <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden">
-      {/* 5-7 absolutely positioned <Icon> at varied top/left %, size 28-48px,
-          opacity 0.06-0.10, animate-pulse with staggered animationDuration 6-9s
-          and animationDelay 0-3s, color = relationship accent var */}
-    </div>
-    ```
-  - ScrollArea + smart replies + composer remain on top via existing stacking (decoration is behind because it's rendered first inside the flex column → use `z-0` on decoration and ensure ScrollArea wrapper gets `relative z-10`).
-
-### Layout sketch
-
-```text
-<div flex flex-col relative bg=chat-bg backgroundImage=chatDecor.bgVar>
-  <ChatHeader />
-  <div absolute inset-0 z-0 pointer-events-none>  ← icon watermarks
-    <Heart .../> <Sparkles .../> <Heart .../> ...
-  </div>
-  <ScrollArea relative z-10> messages </ScrollArea>
-  <smart replies relative z-10 />
-  <composer relative z-10 />
-</div>
-```
-
-## Out of scope
-
-- Inbox / ConversationList — already themed in previous step, untouched.
-- Message bubble colors — keep current `theme-*` bubble tokens.
-- Group chats — no decoration.
-- Friend, best_friend, brother, sister chats — no background change.
-- No backend, RLS, or schema work.
-
-## Files to edit
-
-1. `src/index.css` — add `--chat-romantic-bg`, `--chat-royal-bg`.
-2. `src/lib/relationship-themes.ts` — add `chatBackgroundDecor` map.
-3. `src/components/chat/ChatView.tsx` — apply gradient + decoration layer for romantic/royal direct chats.
+No changes to `PostCard.tsx`, `useFeed.ts`, or types beyond what Supabase regenerates.
