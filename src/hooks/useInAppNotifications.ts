@@ -6,7 +6,7 @@ export interface AppNotification {
   id: string;
   user_id: string;
   actor_id: string | null;
-  type: 'post_like' | 'post_comment' | 'story_view' | 'story_reaction' | 'message_mention';
+  type: 'post_like' | 'post_comment' | 'story_view' | 'story_reaction' | 'message_mention' | 'comment_reaction';
   post_id: string | null;
   comment_id: string | null;
   story_id: string | null;
