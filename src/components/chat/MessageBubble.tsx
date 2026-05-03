@@ -1,7 +1,7 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { safeFormat } from '@/lib/date-utils';
-import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile, Eye, EyeOff, Loader2, Pencil, X } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { Database } from '@/integrations/supabase/types';
@@ -14,6 +14,7 @@ import { memo, useState, useRef, useEffect } from 'react';
 import ReactionPicker from './ReactionPicker';
 import MessageReactions from './MessageReactions';
 import type { AggregatedReaction } from '@/hooks/useMessageReactions';
+import { Textarea } from '@/components/ui/textarea';
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
@@ -36,6 +37,7 @@ export interface ChatMessage {
   status: MessageStatus;
   reply_to: string | null;
   is_deleted: boolean;
+  edited_at?: string | null;
   view_once_opened?: boolean | null;
   view_once_opened_at?: string | null;
   view_once_expires_at?: string | null;
@@ -144,8 +146,23 @@ const MessageBubble = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFired = useRef(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editText, setEditText] = useState(msg.content || '');
 
   const { toast } = useToast();
+
+  const canEdit = isMine && msg.message_type === 'text' && !msg.is_deleted;
+
+  const saveEdit = async () => {
+    const trimmed = editText.trim();
+    if (!trimmed) return;
+    if (trimmed === (msg.content || '')) { setIsEditing(false); return; }
+    const { error } = await supabase.from('messages')
+      .update({ content: trimmed, edited_at: new Date().toISOString() })
+      .eq('id', msg.id);
+    if (error) { toast({ title: 'Could not edit', description: error.message, variant: 'destructive' }); return; }
+    setIsEditing(false);
+  };
   const [voOpening, setVoOpening] = useState(false);
   const [voUrl, setVoUrl] = useState<string | null>(null);
   const [voLightboxOpen, setVoLightboxOpen] = useState(false);
@@ -381,6 +398,11 @@ const MessageBubble = ({
               <DropdownMenuItem onClick={() => onReply(msg)}>
                 <Reply className="h-3.5 w-3.5 mr-2" /> Reply
               </DropdownMenuItem>
+              {canEdit && (
+                <DropdownMenuItem onClick={() => { setEditText(msg.content || ''); setIsEditing(true); }}>
+                  <Pencil className="h-3.5 w-3.5 mr-2" /> Edit
+                </DropdownMenuItem>
+              )}
               {isMine && (
                 <DropdownMenuItem onClick={() => onUnsend(msg.id)} className="text-destructive">
                   <Ban className="h-3.5 w-3.5 mr-2" /> Unsend
@@ -649,10 +671,42 @@ const MessageBubble = ({
           )}
 
           {/* Text content with mentions + clickable URLs */}
-          {msg.content && msg.message_type === 'text' && (
+          {msg.content && msg.message_type === 'text' && !isEditing && (
             <p className="whitespace-normal break-words [overflow-wrap:anywhere] [word-break:break-word]">
               {renderMessageContent(msg.content, mentionedUsernames)}
             </p>
+          )}
+
+          {isEditing && msg.message_type === 'text' && (
+            <div className="flex flex-col gap-1.5 min-w-[220px]">
+              <Textarea
+                value={editText}
+                onChange={(e) => setEditText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveEdit(); }
+                  if (e.key === 'Escape') { setIsEditing(false); setEditText(msg.content || ''); }
+                }}
+                rows={2}
+                autoFocus
+                className="text-sm bg-background/90 text-foreground min-h-[60px]"
+              />
+              <div className="flex items-center justify-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => { setIsEditing(false); setEditText(msg.content || ''); }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] hover:bg-black/10"
+                >
+                  <X className="h-3 w-3" /> Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={saveEdit}
+                  className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-1 text-[11px] text-primary-foreground hover:opacity-90"
+                >
+                  <Check className="h-3 w-3" /> Save
+                </button>
+              </div>
+            </div>
           )}
 
           {/* Smart media preview for any URL inside a text message */}
@@ -667,6 +721,7 @@ const MessageBubble = ({
             <div className={cn('flex items-center gap-1 mt-1', isMine ? 'justify-end' : 'justify-start')}>
               <span className="text-[10px] opacity-70">
                 {safeFormat(msg.created_at, 'HH:mm')}
+                {msg.edited_at && <span className="ml-1 opacity-80">· edited</span>}
               </span>
               {renderStatus()}
             </div>
