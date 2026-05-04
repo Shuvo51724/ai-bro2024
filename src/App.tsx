@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { lazy, Suspense, useEffect } from "react";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { Toaster } from "@/components/ui/toaster";
@@ -12,7 +12,11 @@ import { usePageTracking } from "@/hooks/usePageTracking";
 import ConsentBanner from "@/components/telemetry/ConsentBanner";
 import Index from "./pages/Index";
 import Login from "./pages/Login";
-import DebugPanel from "@/components/debug/DebugPanel";
+
+// Debug panel only ships in dev builds — completely tree-shaken in prod.
+const DebugPanel = import.meta.env.DEV
+  ? lazy(() => import("@/components/debug/DebugPanel"))
+  : () => null;
 
 // Lazy-load less-critical routes for a faster initial load
 const Register = lazy(() => import("./pages/Register"));
@@ -22,12 +26,17 @@ const Admin = lazy(() => import("./pages/Admin"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 const Feed = lazy(() => import("./pages/Feed"));
 
-/** Warm the Feed chunk in the background so navigating to /feed feels instant. */
+/**
+ * Warm the Feed chunk in the background so navigating to /feed feels instant.
+ * Only runs when the user is on the home route to avoid wasted work elsewhere.
+ */
 const FeedPreloader = () => {
+  const location = useLocation();
   useEffect(() => {
-    const id = window.setTimeout(() => { import("./pages/Feed"); }, 1500);
+    if (location.pathname !== "/") return;
+    const id = window.setTimeout(() => { void import("./pages/Feed"); }, 1500);
     return () => window.clearTimeout(id);
-  }, []);
+  }, [location.pathname]);
   return null;
 };
 
