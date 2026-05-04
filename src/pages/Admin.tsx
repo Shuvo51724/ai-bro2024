@@ -245,6 +245,10 @@ const Admin = () => {
           <TabsContent value="storage" className="mt-4">
             <StorageManager />
           </TabsContent>
+
+          <TabsContent value="analytics" className="mt-4">
+            <AnalyticsPanel />
+          </TabsContent>
         </Tabs>
       </div>
       </AdminPasswordGate>
