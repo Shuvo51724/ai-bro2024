@@ -473,12 +473,14 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         )}
         {showProfile && <UserProfileSheet open={showProfile} onOpenChange={setShowProfile} />}
         {showPinDialog && (
-        <PinLockDialog
-          open={showPinDialog}
-          onOpenChange={setShowPinDialog}
-        mode={pinMode}
-        onSuccess={() => pendingAction?.()}
-      />
+          <PinLockDialog
+            open={showPinDialog}
+            onOpenChange={setShowPinDialog}
+            mode={pinMode}
+            onSuccess={() => pendingAction?.()}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

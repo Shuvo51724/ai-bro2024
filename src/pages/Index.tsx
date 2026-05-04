@@ -1,15 +1,15 @@
-import { useState, useCallback } from "react";
+import { lazy, Suspense, useState, useCallback } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Navigate, Link } from "react-router-dom";
 import ConversationList from "@/components/chat/ConversationList";
 import ChatView from "@/components/chat/ChatView";
-import StoriesBar from "@/components/stories/StoriesBar";
+const StoriesBar = lazy(() => import("@/components/stories/StoriesBar"));
 import { MessageCircle, Shield } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useGlobalMessageNotifications } from "@/hooks/useGlobalMessageNotifications";
 import { AudioCallProvider } from "@/contexts/AudioCallContext";
-import CallOverlay from "@/components/chat/CallOverlay";
+const CallOverlay = lazy(() => import("@/components/chat/CallOverlay"));
 import AppShell from "@/components/layout/AppShell";
 
 const Index = () => {
@@ -60,7 +60,9 @@ const Index = () => {
             </Link>
           )}
 
-          <StoriesBar />
+          <Suspense fallback={<div className="h-[88px] border-b border-border" />}>
+            <StoriesBar />
+          </Suspense>
           <ConversationList activeConversation={activeConversation} onSelectConversation={setActiveConversation} />
         </div>
 
@@ -79,7 +81,9 @@ const Index = () => {
           )}
         </div>
       </div>
-      <CallOverlay />
+      <Suspense fallback={null}>
+        <CallOverlay />
+      </Suspense>
       </AppShell>
     </AudioCallProvider>
   );

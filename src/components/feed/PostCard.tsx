@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, memo, Suspense, useEffect, useState } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { MessageCircle, MoreHorizontal, Pencil, Trash2 } from 'lucide-react';
@@ -19,8 +19,8 @@ import {
   type CarouselApi,
 } from '@/components/ui/carousel';
 import ReactionBar from './ReactionBar';
-import CommentsSheet from './CommentsSheet';
-import EditPostDialog from './EditPostDialog';
+const CommentsSheet = lazy(() => import('./CommentsSheet'));
+const EditPostDialog = lazy(() => import('./EditPostDialog'));
 import type { FeedPost } from '@/hooks/useFeed';
 
 const safeAgo = (iso: string) => {
@@ -184,10 +184,16 @@ const PostCard = ({ post, eager = false }: { post: FeedPost; eager?: boolean }) 
         </button>
       </div>
 
-      <CommentsSheet open={commentsOpen} onOpenChange={setCommentsOpen} postId={post.id} />
-      {isMine && <EditPostDialog post={post} open={editOpen} onOpenChange={setEditOpen} />}
+      <Suspense fallback={null}>
+        {commentsOpen && (
+          <CommentsSheet open={commentsOpen} onOpenChange={setCommentsOpen} postId={post.id} />
+        )}
+        {isMine && editOpen && (
+          <EditPostDialog post={post} open={editOpen} onOpenChange={setEditOpen} />
+        )}
+      </Suspense>
     </article>
   );
 };
 
-export default PostCard;
+export default memo(PostCard);

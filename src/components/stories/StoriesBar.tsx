@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import CreateStoryDialog from './CreateStoryDialog';
-import StoryViewer from './StoryViewer';
+const CreateStoryDialog = lazy(() => import('./CreateStoryDialog'));
+const StoryViewer = lazy(() => import('./StoryViewer'));
 import type { Tables } from '@/integrations/supabase/types';
 
 type Story = Tables<'stories'>;
@@ -133,14 +133,18 @@ const StoriesBar = () => {
         ))}
       </div>
 
-      <CreateStoryDialog open={showCreate} onOpenChange={setShowCreate} onCreated={fetchStories} />
-      {viewingStory && (
-        <StoryViewer
-          group={viewingStory}
-          onClose={() => setViewingStory(null)}
-          onDeleted={() => { setViewingStory(null); fetchStories(); }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showCreate && (
+          <CreateStoryDialog open={showCreate} onOpenChange={setShowCreate} onCreated={fetchStories} />
+        )}
+        {viewingStory && (
+          <StoryViewer
+            group={viewingStory}
+            onClose={() => setViewingStory(null)}
+            onDeleted={() => { setViewingStory(null); fetchStories(); }}
+          />
+        )}
+      </Suspense>
     </>
   );
 };
