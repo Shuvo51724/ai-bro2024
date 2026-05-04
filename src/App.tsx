@@ -7,6 +7,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { NotificationPrefsProvider } from "@/hooks/useNotificationPreferences";
+import { TelemetryProvider } from "@/contexts/TelemetryContext";
+import { usePageTracking } from "@/hooks/usePageTracking";
+import ConsentBanner from "@/components/telemetry/ConsentBanner";
 import Index from "./pages/Index";
 import Login from "./pages/Login";
 import DebugPanel from "@/components/debug/DebugPanel";
@@ -35,6 +38,8 @@ const RouteFallback = () => (
     <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
   </div>
 );
+
+const PageTracker = () => { usePageTracking(); return null; };
 
 const AdminRoute = () => {
   const { user, isAdmin, isLoading } = useAuth();
@@ -65,28 +70,32 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <ThemeProvider>
       <AuthProvider>
-        <NotificationPrefsProvider>
-          <TooltipProvider>
-            <Toaster />
-            <Sonner />
-            <BrowserRouter>
-              <Suspense fallback={<RouteFallback />}>
-                <Routes>
-                  <Route path="/" element={<Index />} />
-                  <Route path="/feed" element={<Feed />} />
-                  <Route path="/login" element={<Login />} />
-                  <Route path="/register" element={<Register />} />
-                  <Route path="/forgot-password" element={<ForgotPassword />} />
-                  <Route path="/reset-password" element={<ResetPassword />} />
-                  <Route path="/admin" element={<AdminRoute />} />
-                  <Route path="*" element={<NotFound />} />
-                </Routes>
-              </Suspense>
-              <FeedPreloader />
-              <DebugPanel />
-            </BrowserRouter>
-          </TooltipProvider>
-        </NotificationPrefsProvider>
+        <TelemetryProvider>
+          <NotificationPrefsProvider>
+            <TooltipProvider>
+              <Toaster />
+              <Sonner />
+              <BrowserRouter>
+                <PageTracker />
+                <Suspense fallback={<RouteFallback />}>
+                  <Routes>
+                    <Route path="/" element={<Index />} />
+                    <Route path="/feed" element={<Feed />} />
+                    <Route path="/login" element={<Login />} />
+                    <Route path="/register" element={<Register />} />
+                    <Route path="/forgot-password" element={<ForgotPassword />} />
+                    <Route path="/reset-password" element={<ResetPassword />} />
+                    <Route path="/admin" element={<AdminRoute />} />
+                    <Route path="*" element={<NotFound />} />
+                  </Routes>
+                </Suspense>
+                <FeedPreloader />
+                <DebugPanel />
+                <ConsentBanner />
+              </BrowserRouter>
+            </TooltipProvider>
+          </NotificationPrefsProvider>
+        </TelemetryProvider>
       </AuthProvider>
     </ThemeProvider>
   </QueryClientProvider>

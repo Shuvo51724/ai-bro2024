@@ -440,6 +440,30 @@ export type Database = {
         }
         Relationships: []
       }
+      page_visits: {
+        Row: {
+          id: string
+          path: string
+          session_id: string | null
+          user_id: string | null
+          visited_at: string
+        }
+        Insert: {
+          id?: string
+          path: string
+          session_id?: string | null
+          user_id?: string | null
+          visited_at?: string
+        }
+        Update: {
+          id?: string
+          path?: string
+          session_id?: string | null
+          user_id?: string | null
+          visited_at?: string
+        }
+        Relationships: []
+      }
       post_comment_reactions: {
         Row: {
           comment_id: string
@@ -635,6 +659,8 @@ export type Database = {
           is_online: boolean | null
           last_seen: string | null
           status: string | null
+          telemetry_consent: boolean
+          telemetry_consent_at: string | null
           unique_id: string
           updated_at: string
           user_id: string
@@ -651,6 +677,8 @@ export type Database = {
           is_online?: boolean | null
           last_seen?: string | null
           status?: string | null
+          telemetry_consent?: boolean
+          telemetry_consent_at?: string | null
           unique_id?: string
           updated_at?: string
           user_id: string
@@ -667,6 +695,8 @@ export type Database = {
           is_online?: boolean | null
           last_seen?: string | null
           status?: string | null
+          telemetry_consent?: boolean
+          telemetry_consent_at?: string | null
           unique_id?: string
           updated_at?: string
           user_id?: string
@@ -783,6 +813,60 @@ export type Database = {
           id?: string
           role?: Database["public"]["Enums"]["app_role"]
           user_id?: string
+        }
+        Relationships: []
+      }
+      user_sessions: {
+        Row: {
+          browser: string | null
+          browser_version: string | null
+          city: string | null
+          country: string | null
+          device_type: string | null
+          ended_at: string | null
+          id: string
+          ip: unknown
+          last_active: string
+          login_time: string
+          os: string | null
+          region: string | null
+          session_id: string
+          user_agent: string | null
+          user_id: string | null
+        }
+        Insert: {
+          browser?: string | null
+          browser_version?: string | null
+          city?: string | null
+          country?: string | null
+          device_type?: string | null
+          ended_at?: string | null
+          id?: string
+          ip?: unknown
+          last_active?: string
+          login_time?: string
+          os?: string | null
+          region?: string | null
+          session_id: string
+          user_agent?: string | null
+          user_id?: string | null
+        }
+        Update: {
+          browser?: string | null
+          browser_version?: string | null
+          city?: string | null
+          country?: string | null
+          device_type?: string | null
+          ended_at?: string | null
+          id?: string
+          ip?: unknown
+          last_active?: string
+          login_time?: string
+          os?: string | null
+          region?: string | null
+          session_id?: string
+          user_agent?: string | null
+          user_id?: string | null
         }
         Relationships: []
       }

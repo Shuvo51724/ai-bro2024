@@ -18,6 +18,7 @@ import { safeFormat } from '@/lib/date-utils';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import StorageManager from '@/components/admin/StorageManager';
 import AdminPasswordGate from '@/components/admin/AdminPasswordGate';
+import AnalyticsPanel from '@/components/admin/AnalyticsPanel';
 
 type Profile = Tables<'profiles'>;
 
@@ -153,6 +154,7 @@ const Admin = () => {
           <TabsList className="bg-secondary/30">
             <TabsTrigger value="users">Users</TabsTrigger>
             <TabsTrigger value="storage">Storage</TabsTrigger>
+            <TabsTrigger value="analytics">Analytics</TabsTrigger>
           </TabsList>
 
           <TabsContent value="users" className="space-y-6 mt-4">
@@ -242,6 +244,10 @@ const Admin = () => {
 
           <TabsContent value="storage" className="mt-4">
             <StorageManager />
+          </TabsContent>
+
+          <TabsContent value="analytics" className="mt-4">
+            <AnalyticsPanel />
           </TabsContent>
         </Tabs>
       </div>
