@@ -8,6 +8,7 @@ import type { Tables, Database } from '@/integrations/supabase/types';
 import { useNotificationPreferences } from '@/hooks/useNotificationPreferences';
 import { useToast } from '@/hooks/use-toast';
 import CallButton from './CallButton';
+import { isUserOnline, usePresenceTick } from '@/lib/presence';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -15,7 +16,7 @@ interface ChatHeaderProps {
   isGroup: boolean;
   groupName: string;
   otherUser: Tables<'profiles'> | null;
-  participants: { user_id: string; username: string; avatar_url: string | null; is_online: boolean | null }[];
+  participants: { user_id: string; username: string; avatar_url: string | null; is_online: boolean | null; last_seen?: string | null }[];
   isTyping: boolean;
   relationship: RelationshipType;
   onBack?: () => void;
@@ -35,7 +36,8 @@ const ChatHeader = ({
   onBack, onViewProfile, onUpdateRelationship, showRelSettings, onShowRelSettings,
   conversationId, recipientOnline, recipientStatusText,
 }: ChatHeaderProps) => {
-  const onlineCount = participants.filter(p => p.is_online).length;
+  usePresenceTick();
+  const onlineCount = participants.filter(p => isUserOnline(p as any)).length;
   const { isMuted, toggleMute } = useNotificationPreferences();
   const { toast } = useToast();
   const muted = isMuted(conversationId);

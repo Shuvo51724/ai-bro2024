@@ -5,6 +5,7 @@ import { Copy, Check } from 'lucide-react';
 import { useState } from 'react';
 import { safeFormat } from '@/lib/date-utils';
 import type { Tables } from '@/integrations/supabase/types';
+import { isUserOnline, usePresenceTick } from '@/lib/presence';
 
 type Profile = Tables<'profiles'>;
 
@@ -16,6 +17,8 @@ interface ViewProfileDialogProps {
 
 const ViewProfileDialog = ({ open, onOpenChange, profile }: ViewProfileDialogProps) => {
   const [copied, setCopied] = useState(false);
+  usePresenceTick();
+  const online = isUserOnline(profile);
 
   if (!profile) return null;
 
@@ -40,7 +43,7 @@ const ViewProfileDialog = ({ open, onOpenChange, profile }: ViewProfileDialogPro
                 {profile.username.charAt(0).toUpperCase()}
               </AvatarFallback>
             </Avatar>
-            {profile.is_online && (
+            {online && (
               <span className="absolute bottom-1 right-1 h-4 w-4 rounded-full border-3 border-card bg-online" />
             )}
           </div>
@@ -56,8 +59,8 @@ const ViewProfileDialog = ({ open, onOpenChange, profile }: ViewProfileDialogPro
             </button>
           </div>
 
-          <Badge variant={profile.is_online ? 'default' : 'secondary'} className="text-xs">
-            {profile.is_online ? 'Online' : profile.last_seen ? `Last seen ${safeFormat(profile.last_seen, 'MMM d, HH:mm')}` : 'Offline'}
+          <Badge variant={online ? 'default' : 'secondary'} className="text-xs">
+            {online ? 'Online' : profile.last_seen ? `Last seen ${safeFormat(profile.last_seen, 'MMM d, HH:mm')}` : 'Offline'}
           </Badge>
 
           {profile.status && (
