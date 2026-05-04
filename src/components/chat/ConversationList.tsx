@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { usePresenceTick, isUserOnline } from '@/lib/presence';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -55,6 +56,7 @@ interface ConversationListProps {
 }
 
 const ConversationList = ({ activeConversation, onSelectConversation }: ConversationListProps) => {
+  usePresenceTick();
   const { user, profile, signOut } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
@@ -315,10 +317,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                 const RelIcon = rel ? relationshipIcon[rel] : null;
                 const isActive = activeConversation === conv.id;
                 const decor = rel ? relationshipDecor[rel] : undefined;
-                const isOnline = conv.type === 'direct' && !!conv.otherUser && (
-                  conv.otherUser.is_online ||
-                  (!!conv.otherUser.last_seen && Date.now() - Date.parse(conv.otherUser.last_seen) < 90 * 1000)
-                );
+                const isOnline = conv.type === 'direct' && isUserOnline(conv.otherUser);
                 return (
               <button
                 onClick={() => {

@@ -3,6 +3,7 @@ import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/integrations/supabase/client';
 import type { Tables } from '@/integrations/supabase/types';
 import { logDebug } from '@/lib/debug-bus';
+import { toast } from '@/hooks/use-toast';
 
 type Profile = Tables<'profiles'>;
 
@@ -202,6 +203,69 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [user?.id]);
 
+
+  // ---- Single active session enforcement ---------------------------------
+  // When the user logs in elsewhere, profiles.active_session_id changes.
+  // The other device sees the change in realtime and signs itself out.
+  useEffect(() => {
+    if (!user) return;
+    const userId = user.id;
+    const STORAGE_KEY = 'active_session_id';
+    let cancelled = false;
+
+    const claim = async () => {
+      let token = localStorage.getItem(STORAGE_KEY);
+      if (!token) {
+        token = (typeof crypto !== 'undefined' && 'randomUUID' in crypto)
+          ? crypto.randomUUID()
+          : Math.random().toString(36).slice(2) + Date.now().toString(36);
+        localStorage.setItem(STORAGE_KEY, token);
+      }
+      const { error } = await supabase
+        .from('profiles')
+        .update({ active_session_id: token })
+        .eq('user_id', userId);
+      if (error) {
+        logDebug('error', 'AuthContext.session', `claim failed: ${error.message}`);
+      }
+      return token;
+    };
+
+    let myToken = '';
+    void claim().then((t) => { myToken = t; });
+
+    const channel = supabase
+      .channel(`session-guard-${userId}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `user_id=eq.${userId}` },
+        async (payload) => {
+          if (cancelled) return;
+          const row = payload.new as { active_session_id?: string | null };
+          const remote = row?.active_session_id || '';
+          const local = localStorage.getItem(STORAGE_KEY) || myToken;
+          if (remote && local && remote !== local) {
+            logDebug('auth', 'AuthContext.session', 'remote session changed → signing out');
+            try {
+              toast({
+                title: 'Signed out',
+                description: 'Your account was opened on another device.',
+                variant: 'destructive',
+              });
+            } catch { /* ignore */ }
+            localStorage.removeItem(STORAGE_KEY);
+            try { await supabase.auth.signOut(); } catch { /* ignore */ }
+          }
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id]);
+
   const signUp = async (email: string, password: string, username: string) => {
     const { error } = await supabase.auth.signUp({
       email,
@@ -215,6 +279,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const signIn = async (email: string, password: string) => {
+    try { localStorage.removeItem('active_session_id'); } catch { /* ignore */ }
     const { error } = await supabase.auth.signInWithPassword({ email, password });
     return { error };
   };
@@ -223,6 +288,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (user) {
       await supabase.from('profiles').update({ is_online: false }).eq('user_id', user.id);
     }
+    try { localStorage.removeItem('active_session_id'); } catch { /* ignore */ }
     await supabase.auth.signOut();
   };
 
