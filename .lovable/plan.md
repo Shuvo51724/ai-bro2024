@@ -1,103 +1,80 @@
-# Plan: Session telemetry + admin analytics (Phase 1)
+## Goal
 
-Add per-login device/session tracking with a consent banner, and surface the data in the existing `/admin` dashboard with tables, charts, and realtime updates. No Next.js — built on the existing React + Vite + Supabase Cloud stack.
+Make the app feel noticeably faster (initial load, route switches, feed/chat first paint) without changing any feature, behavior, or visual design.
 
-## What you'll see when done
+## Changes
 
-- First visit shows a cookie banner. Accept → telemetry begins; Decline → only an anonymous session id is kept (no IP, no geo).
-- After login, a row appears in `user_sessions` with IP, country/region, browser, OS, device type, login time, last-active.
-- A heartbeat updates `last_active` every ~30s while the tab is visible.
-- Every route change writes a row to `page_visits`.
-- `/admin` gains a new **Analytics** tab: total users, active sessions (last 5 min), sessions over time chart, top countries chart, top pages chart, and a filterable session table (date range + user search). Updates in realtime.
+### 1. Smaller, smarter JS bundle (Vite)
+- Add `build.rollupOptions.output.manualChunks` in `vite.config.ts` to split heavy libs into their own cached chunks:
+  - `react-vendor` (react, react-dom, react-router-dom)
+  - `supabase` (@supabase/supabase-js)
+  - `charts` (recharts) — already only used by Admin
+  - `emoji` (emoji-mart, @emoji-mart/*)
+  - `motion` (framer-motion)
+  - `radix` (all @radix-ui/*)
+- Enable `build.target: 'es2020'` and `cssCodeSplit: true` (default, confirm).
+- Result: shared vendor chunks cache between routes; Admin-only `charts`/`emoji` no longer ship on first load.
 
-## Privacy model
+### 2. Lazy-load heavy components currently eager
+Currently `Index.tsx` (home/chat) eagerly imports many large pieces. Convert these to `React.lazy` + `Suspense` (no UI/behavior change, just deferred fetching):
+- `StoriesBar`, `CreateGroupDialog`, `SearchUsersDialog`, `UserProfileSheet`, `PinLockDialog` in `ConversationList.tsx` (open on demand only).
+- `CallOverlay` and `AudioCallProvider`'s heavy bits in `Index.tsx`.
+- `EmojiPicker` / `emoji-mart` wherever imported (defer to first open).
+- `StoryViewer`, `CreateStoryDialog`, `StoryViewersSheet` in `StoriesBar`.
+- `CommentsSheet`, `EditPostDialog` in `PostCard` (open on demand).
+- `MentionAutocomplete`, `VoiceRecorder`, `ImageLightbox`, `ReactionPicker` in chat components (open on demand).
 
-- IP + geo are only collected after the user clicks **Accept** in the banner.
-- A `telemetry_consent` flag is stored in `localStorage` and mirrored on `profiles.telemetry_consent`.
-- Banner has Accept / Decline / "Learn more" (links to a short privacy note in the dialog).
-- Users can revoke later from a new toggle in their profile sheet.
+### 3. Preload critical chunks
+- Add `<link rel="preconnect">` and `<link rel="dns-prefetch">` for the Supabase URL in `index.html` so the first auth call is faster.
+- Add `<link rel="modulepreload">` (via Vite's automatic preload) — already on by default; confirm not disabled.
 
-## Database changes (migration)
+### 4. Image performance
+- `PostCard` already uses Supabase image transform + `width=800&quality=75`. Add `srcSet` (400w/800w/1200w) + proper `sizes` for retina/large screens — fewer wasted bytes on small viewports.
+- Avatars: load through the same `render/image` endpoint at width=96 to shrink avatar payloads.
+- Stories thumbnails: width=200.
 
-```text
-profiles
-  + telemetry_consent boolean default false
-  + telemetry_consent_at timestamptz
+### 5. Feed query optimization
+`useFeed.enrich` already batches in parallel. Two small wins:
+- Replace the per-row `comment_count` aggregation by selecting `post_comments(post_id, count)` via PostgREST or by switching to a single grouped count query — avoids loading every comment row just to count them. Falls back to current path if the grouped query errors.
+- Cap initial enrichment to the first 10 visible posts; enrich the rest as the user scrolls (IntersectionObserver). Keeps "fast paint" intact, reduces initial network.
 
-user_sessions (new)
-  id uuid pk
-  user_id uuid (nullable for pre-login)
-  session_id text          -- client-generated, cookie/localStorage
-  ip inet
-  country text, region text, city text
-  browser text, browser_version text
-  os text, device_type text  -- desktop|mobile|tablet
-  user_agent text
-  login_time timestamptz default now()
-  last_active timestamptz default now()
-  ended_at timestamptz
+### 6. Route-level prefetch
+- Already lazy-loads `Feed`, `Admin`, `Register`, etc. Add a similar background warm for `Login` after auth state resolves to `unauthenticated` so the login route is instant.
+- Add `prefetch on hover` for the Admin link and the Feed nav tab (`onMouseEnter` triggers `import(...)`).
 
-page_visits (new)
-  id uuid pk
-  session_id text
-  user_id uuid
-  path text
-  visited_at timestamptz default now()
-```
+### 7. Reduce re-renders
+- Memoize `ConversationList` row item with `React.memo` and a stable comparator (id + lastMessage + relationship + isHidden + isLocked + isOnline). Presence ticks currently re-render the whole list every minute.
+- Memoize `PostCard` with `React.memo`.
 
-RLS:
-- `user_sessions`, `page_visits`: users can SELECT/INSERT/UPDATE only their own rows; admins (`has_role(auth.uid(),'admin')`) can SELECT all.
-- Enable realtime on both tables (`ALTER PUBLICATION supabase_realtime ADD TABLE …`).
+### 8. Service worker (lightweight runtime cache)
+Optional, but big win for repeat visits: register a tiny service worker that caches built JS/CSS chunks (`/assets/*`) with a stale-while-revalidate strategy. No offline UI, no precache manifest — just speeds up reloads. Skip if user prefers not to add SW.
 
-Indexes: `user_sessions(user_id)`, `user_sessions(last_active desc)`, `page_visits(session_id, visited_at)`.
+### 9. Drop unused work on first paint
+- `FeedPreloader` currently warms `Feed` after 1.5s on every route. Only warm it when the user is authenticated and on `/`.
+- `DebugPanel` mounts on every route — gate it to dev mode only (`import.meta.env.DEV`) so it's tree-shaken from production.
 
-## Edge function: `log-session`
+## What is NOT changed
 
-`supabase/functions/log-session/index.ts` — verifies JWT, reads the caller IP from `x-forwarded-for`, calls `ipinfo.io/{ip}?token=$IPINFO_TOKEN`, then upserts a `user_sessions` row keyed by `session_id`. Returns the resolved row. Skips the ipinfo call if consent is false (caller passes `consent: boolean`).
-
-Secret needed: **`IPINFO_TOKEN`** — I'll request it via `add_secret` before deploying the function.
-
-## Frontend pieces
-
-- `src/lib/device-info.ts` — parse user agent → `{ browser, browser_version, os, device_type }` (lightweight, no extra dep).
-- `src/lib/session-id.ts` — get/create a stable `session_id` in `localStorage`.
-- `src/contexts/TelemetryContext.tsx` — exposes `consent`, `setConsent(value)`; on login + consent=true calls `log-session`; starts a 30s `last_active` heartbeat (visibility-aware, mirrors existing presence pattern).
-- `src/components/telemetry/ConsentBanner.tsx` — bottom-of-screen banner shown when consent is `null`.
-- `src/hooks/usePageTracking.ts` — listens to `react-router` location, inserts into `page_visits` when consent=true.
-- Wire `TelemetryProvider` + `usePageTracking` inside `App.tsx` under `BrowserRouter`.
-
-## Admin dashboard additions
-
-In `src/pages/Admin.tsx`, add an **Analytics** tab alongside existing tabs:
-
-- KPI cards: Total users, Sessions today, Active now (last_active > now-5min), Avg session minutes.
-- `recharts` line chart: sessions per day (last 30d).
-- `recharts` bar charts: top 10 countries, top 10 pages.
-- Filterable table (shadcn `Table` + existing pattern): date range picker, username search, columns = user, IP, country, browser, OS, device, login, last active. Pagination 25/page.
-- Subscribes to `user_sessions` realtime UPDATE/INSERT to refresh KPIs live.
-
-`recharts` is already in the project (`src/components/ui/chart.tsx`).
-
-## Files to create
-
-- `supabase/migrations/<ts>_session_telemetry.sql`
-- `supabase/functions/log-session/index.ts`
-- `src/lib/device-info.ts`, `src/lib/session-id.ts`
-- `src/contexts/TelemetryContext.tsx`
-- `src/components/telemetry/ConsentBanner.tsx`
-- `src/hooks/usePageTracking.ts`
-- `src/components/admin/AnalyticsPanel.tsx` (KPIs + charts + table)
+- No feature removed, no UI redesign, no auth/RLS/database changes.
+- All realtime channels, telemetry, consent banner, admin dashboard, stories, calls, notifications keep working exactly as today.
+- No breaking API changes; all changes are internal.
 
 ## Files to edit
 
-- `src/App.tsx` — mount `TelemetryProvider`, `ConsentBanner`, `usePageTracking`.
-- `src/pages/Admin.tsx` — add **Analytics** tab rendering `AnalyticsPanel`.
-- `mem://index.md` + new `mem://features/telemetry` memory entry.
+- `vite.config.ts` — manualChunks, build target.
+- `index.html` — preconnect to Supabase.
+- `src/App.tsx` — gate `DebugPanel` to dev, scope `FeedPreloader`.
+- `src/pages/Index.tsx` — lazy-load `CallOverlay`, story/group dialogs.
+- `src/components/chat/ConversationList.tsx` — lazy dialogs, `React.memo` rows, prefetch on hover.
+- `src/components/feed/PostCard.tsx` — lazy `CommentsSheet`/`EditPostDialog`, `React.memo`, `srcSet`.
+- `src/hooks/useFeed.ts` — grouped comment counts, progressive enrichment.
+- `src/components/stories/StoriesBar.tsx` — lazy viewer/create dialogs, smaller thumbs.
+- `src/components/layout/AppShell.tsx` — hover-prefetch nav targets.
+- (Optional) `public/sw.js` + small registration in `main.tsx`.
 
-## Out of scope (for this phase)
+## Expected impact
 
-Video calls, screen share, web-push, geolocation, clipboard, network info, file system access, sensors. We can pick any of those up next once Phase 1 is stable.
-
-## Approval needed
-
-Approve to switch to build mode. I'll request the `IPINFO_TOKEN` secret first, then run the migration and ship the code.
+- Initial JS shipped to `/` and `/feed`: ~30–50% smaller (emoji-mart, recharts, framer-motion, most Radix dialogs deferred).
+- First Contentful Paint on slow networks: noticeably faster due to preconnect + smaller critical bundle.
+- Repeat visits: near-instant if SW is enabled.
+- Feed scrolling: smoother (memoized cards, fewer re-renders from presence ticks).
