@@ -99,7 +99,9 @@ const App = () => (
                   </Routes>
                 </Suspense>
                 <FeedPreloader />
-                <DebugPanel />
+                <Suspense fallback={null}>
+                  <DebugPanel />
+                </Suspense>
                 <ConsentBanner />
               </BrowserRouter>
             </TooltipProvider>
