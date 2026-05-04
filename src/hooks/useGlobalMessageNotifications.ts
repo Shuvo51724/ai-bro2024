@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNotifications } from './useNotifications';
+import { playNotifySound } from '@/lib/notification-sound';
 import { useNotificationPreferences } from './useNotificationPreferences';
 
 interface SenderInfo {
@@ -127,13 +128,8 @@ export const useGlobalMessageNotifications = (
               });
             }
 
-            if (p.sound && audioRef.current) {
-              try {
-                audioRef.current.currentTime = 0;
-                void audioRef.current.play();
-              } catch {
-                /* autoplay blocked until user interacts */
-              }
+            if (p.sound) {
+              playNotifySound();
             }
           },
         )

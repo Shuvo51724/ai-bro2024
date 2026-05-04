@@ -1,8 +1,9 @@
-import { ReactNode } from 'react';
+import { ReactNode, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import { MessageCircle, Newspaper } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import NotificationBell from '@/components/notifications/NotificationBell';
+import { unlockNotifySound } from '@/lib/notification-sound';
 
 interface AppShellProps {
   children: ReactNode;
@@ -21,6 +22,23 @@ const tabs = [
  * Chat and Feed. Keeps the existing page content untouched.
  */
 const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
+  useEffect(() => {
+    const unlock = () => {
+      unlockNotifySound();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    window.addEventListener('touchstart', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+  }, []);
+
   return (
     <div className="relative h-[100dvh] w-full overflow-hidden bg-background">
       {/* Floating bell — top right, always visible */}

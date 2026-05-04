@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { playNotifySound } from '@/lib/notification-sound';
+import { useNotificationPreferences } from './useNotificationPreferences';
+import { useNotifications } from './useNotifications';
 
 export interface AppNotification {
   id: string;
@@ -26,6 +29,8 @@ export interface AppNotification {
  */
 export const useInAppNotifications = () => {
   const { user } = useAuth();
+  const { prefs } = useNotificationPreferences();
+  const { showNotification } = useNotifications();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -77,6 +82,27 @@ export const useInAppNotifications = () => {
           const row = payload.new as AppNotification;
           const [enriched] = await enrich([row]);
           setNotifications((prev) => [enriched, ...prev].slice(0, 50));
+          if (prefs.enabled) {
+            const actorName = enriched.actor?.username || 'Someone';
+            const titleMap: Record<string, string> = {
+              post_like: `${actorName} liked your post`,
+              post_comment: `${actorName} commented on your post`,
+              comment_reaction: `${actorName} reacted to your comment`,
+              story_view: `${actorName} viewed your story`,
+              story_reaction: `${actorName} reacted to your story`,
+              message_mention: `${actorName} mentioned you`,
+            };
+            const title = titleMap[enriched.type] || `${actorName} sent you a notification`;
+            const body = enriched.preview || enriched.emoji || '';
+            if (prefs.desktop) {
+              showNotification(title, {
+                body,
+                tag: `notif-${enriched.id}`,
+                icon: enriched.actor?.avatar_url || '/placeholder.svg',
+              });
+            }
+            if (prefs.sound) playNotifySound();
+          }
         },
       )
       .on(
@@ -93,7 +119,7 @@ export const useInAppNotifications = () => {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [user, enrich]);
+  }, [user, enrich, prefs, showNotification]);
 
   const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
 
