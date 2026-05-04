@@ -1,56 +1,57 @@
-## What I checked
+## Problem
 
-I scanned the whole app end-to-end and tested the live site in a real browser.
+Both your custom domain `https://es.fatehtex.com/` AND the Lovable preview show a white screen with this runtime error in the browser console:
 
-**Result: your code is healthy. There are no bugs causing a white screen.**
-
-- ✅ `https://ai-bro2024.lovable.app` (your published URL) loads the **ChatVibe login page** correctly — verified with a screenshot.
-- ✅ No console errors, no failed network requests, no broken React components.
-- ✅ Auth, routing, AppShell, providers (Theme / Auth / Telemetry / NotificationPrefs / QueryClient), lazy-loaded routes, and the redirect we added in `src/main.tsx` all look correct.
-
-## Why your screenshot is white
-
-The screenshot you sent shows a blank page with the Windows "Activate Windows" watermark. That page is the **editor preview URL** (`https://id-preview--4d40f181-…lovable.app`), not your published site.
-
-When I tested it in the sandbox browser, that URL returned **HTTP 401 Unauthorized** — exactly as designed. Editor preview links are gated behind Lovable login and **cannot be made public**, regardless of the project's visibility setting. The visibility toggle only controls the published `.lovable.app` URL.
-
-So nothing is broken. Your users were just opening the wrong link.
-
-## Plan — make the situation foolproof (no risky changes)
-
-### 1. Verify the redirect we added is actually working
-The redirect in `src/main.tsx` only fires if the editor preview HTML actually loads. But the editor preview returns **401 before any HTML/JS is served**, so the JS-based redirect never gets a chance to run for logged-out visitors. We should:
-
-- Keep the JS redirect (it still helps logged-in Lovable users who land on the preview URL in a new tab).
-- Add a small, friendly message inside the redirect path so the page doesn't briefly flash white before redirecting.
-
-### 2. Add a "Open the live site" badge on the editor preview
-While the redirect runs (or if it's blocked), render a simple centered card with:
-- "Redirecting to the live site…"
-- A clickable button: **Open ai-bro2024.lovable.app**
-
-This guarantees that even on slow networks / blocked redirects, no one ever sees a fully blank page.
-
-### 3. Document the two URLs in the README
-Add a short "Sharing your app" note so you and any collaborator know:
-
-```text
-Public URL  →  https://ai-bro2024.lovable.app   (share this)
-Editor URL  →  https://id-preview--4d40f181-….lovable.app   (Lovable login required)
+```
+ReferenceError: Cannot access '_' before initialization
+  at assets/charts-BDhQkYNB.js
 ```
 
-### 4. No code rewrites elsewhere
-I deliberately do **not** want to "fix bugs" in working code — touching Auth, Routing, Realtime, RLS, or Storage when nothing is broken is the fastest way to actually break something. If you have a *specific* feature that misbehaves (e.g., "messages don't send", "stories don't upload"), tell me which one and I'll dig into just that.
+This is a **JavaScript bundle bug**, not a hosting/Hostinger/DNS issue. The site is reaching the browser fine — it just crashes on load before React can render.
 
-## Files I'll touch
+## Root Cause
 
-- `src/main.tsx` — render a tiny "Redirecting…" fallback card before the redirect fires.
-- `README.md` — add a short "Sharing your app" section with the two URLs explained.
+In `vite.config.ts` the `build.rollupOptions.output.manualChunks` rule splits libraries into custom chunks:
 
-That's it. Two small, safe changes — nothing that can break your messaging, feed, stories, calls, admin panel, or auth.
+```ts
+if (id.includes("recharts") || id.includes("d3-")) return "charts";
+```
 
-## What you should do right now
+This is a known Vite + recharts problem. Recharts and its many `d3-*` sub-packages have **circular dependencies between each other**. When Rollup forces them all into a single `charts` chunk *separate* from the rest of `node_modules`, the initialization order becomes wrong and a module tries to read a variable (`_`) before its declaration runs → "Cannot access '_' before initialization" → white screen.
 
-1. Share **`https://ai-bro2024.lovable.app`** with your users — it works.
-2. Stop sharing the `id-preview--…` URL — that's an internal editor link.
-3. Approve this plan and I'll add the safety net so the editor URL never looks blank again.
+The same risk exists with the over-aggressive React vendor splitting (the rule splits `react-router` into one chunk and `react`/`react-dom`/`scheduler` into another, which can also produce TDZ issues).
+
+This only shows up in **production builds** (which is why it broke on Hostinger and the published preview), and the editor preview was just hiding it behind the auth gate we discussed last turn.
+
+## Fix
+
+Simplify `vite.config.ts` `manualChunks` so it does NOT pull `recharts` / `d3-*` out into their own chunk, and stop fragmenting React across multiple chunks. Vite/Rollup's automatic chunking already handles these correctly.
+
+Concretely, replace the `manualChunks` function with a much smaller, safe version that only splits libraries that are known to be safe to isolate:
+
+```ts
+manualChunks(id) {
+  if (!id.includes("node_modules")) return;
+  if (id.includes("@supabase")) return "supabase";
+  if (id.includes("emoji-mart") || id.includes("@emoji-mart")) return "emoji";
+  if (id.includes("framer-motion")) return "motion";
+  if (id.includes("embla-carousel")) return "embla";
+  // Let Vite handle react, react-dom, react-router, recharts, d3, radix, lucide, date-fns automatically.
+}
+```
+
+This keeps the useful caching wins (Supabase, emoji-mart, framer-motion, embla are large and self-contained) while letting Rollup keep recharts+d3 and React+react-router co-located so initialization order is correct.
+
+## Steps
+
+1. Edit `vite.config.ts` — replace the `manualChunks` function with the safe version above.
+2. That's the only code change needed.
+3. After it's applied, the preview will rebuild automatically and stop showing a white screen.
+4. For your Hostinger deployment at `es.fatehtex.com`: re-run your build (`npm run build`) and re-upload the new `dist/` folder. The white screen will be gone.
+
+## Notes
+
+- No environment variable / `.env` issue here — the bundled `VITE_SUPABASE_URL` and key are baked into the build correctly (the error happens *before* Supabase is even touched).
+- No DNS / Hostinger config issue — the file is being served fine, it just crashes on parse.
+- No database / RLS / auth changes needed.
+- Your `src/main.tsx` redirect logic for `id-preview--*.lovable.app` is fine and will keep working.

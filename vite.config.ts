@@ -24,25 +24,15 @@ export default defineConfig(({ mode }) => ({
     sourcemap: false,
     rollupOptions: {
       output: {
-        // Split heavy libs into long-cacheable chunks so the initial route
-        // ships only what it needs and admin/feed-only deps load on demand.
+        // Only split libraries that are large AND known to be safe to isolate.
+        // Do NOT split recharts/d3 or react/react-router — circular deps between
+        // them cause "Cannot access '_' before initialization" TDZ errors in
+        // production builds (white screen). Let Rollup chunk those automatically.
         manualChunks(id) {
           if (!id.includes("node_modules")) return;
-          if (id.includes("react-router")) return "react-vendor";
-          if (
-            id.includes("/react/") ||
-            id.includes("/react-dom/") ||
-            id.includes("scheduler")
-          )
-            return "react-vendor";
           if (id.includes("@supabase")) return "supabase";
-          if (id.includes("recharts") || id.includes("d3-")) return "charts";
-          if (id.includes("emoji-mart") || id.includes("@emoji-mart"))
-            return "emoji";
+          if (id.includes("emoji-mart") || id.includes("@emoji-mart")) return "emoji";
           if (id.includes("framer-motion")) return "motion";
-          if (id.includes("@radix-ui")) return "radix";
-          if (id.includes("lucide-react")) return "icons";
-          if (id.includes("date-fns")) return "date-fns";
           if (id.includes("embla-carousel")) return "embla";
         },
       },
