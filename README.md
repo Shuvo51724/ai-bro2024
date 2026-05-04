@@ -2,6 +2,17 @@
 
 A real-time chat app built with **Vite + React + TypeScript** and Lovable Cloud.
 
+## Sharing your app
+
+There are two URLs — only one is meant to be shared with users:
+
+| URL | Who can open it | Use it for |
+|---|---|---|
+| `https://ai-bro2024.lovable.app` | Anyone with the link | **Share this with users.** This is the public, published app. |
+| `https://id-preview--4d40f181-…lovable.app` | Only people logged into Lovable with editor access | Internal preview while editing. Sharing this with users will show a blank page or login prompt. |
+
+If a visitor lands on the editor preview URL, the app now automatically redirects them to the public site, so no one ever sees a blank screen.
+
 ## Self-hosting (Hostinger / any static host)
 
 This project is a **Vite Single Page App** — it is NOT a Next.js app and should
