@@ -625,6 +625,7 @@ export type Database = {
       }
       profiles: {
         Row: {
+          active_session_id: string | null
           avatar_url: string | null
           bio: string | null
           chat_pin: string | null
@@ -640,6 +641,7 @@ export type Database = {
           username: string
         }
         Insert: {
+          active_session_id?: string | null
           avatar_url?: string | null
           bio?: string | null
           chat_pin?: string | null
@@ -655,6 +657,7 @@ export type Database = {
           username: string
         }
         Update: {
+          active_session_id?: string | null
           avatar_url?: string | null
           bio?: string | null
           chat_pin?: string | null
