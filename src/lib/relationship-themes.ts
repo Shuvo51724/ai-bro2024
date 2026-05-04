@@ -41,10 +41,10 @@ export const relationshipSmartReplies: Record<RelationshipType, string[]> = {
   best_friend: ['YOOO!', 'No way 😂', 'Miss you bro!', 'We need to catch up!'],
   brother: ['Hey bro!', 'Mom called lol', 'You coming home?', 'Need anything?'],
   sister: ['Hey sis!', 'How are you?', 'Love you! 💖', 'Call me when free'],
-  girlfriend: ['Miss you ❤️', 'You look beautiful!', 'Can\'t wait to see you', 'Love you so much 😘'],
-  boyfriend: ['Miss you ❤️', 'Thinking of you', 'Can\'t wait to see you', 'Love you! 😘'],
-  husband: ['Coming home soon?', 'Love you ❤️', 'Dinner\'s ready!', 'Miss you darling'],
-  wife: ['Coming home soon?', 'Love you ❤️', 'What should we eat?', 'Miss you darling'],
+  girlfriend: ['Miss you ❤️', 'You look beautiful!', 'Can\'t wait to see you', 'Love you so much 😘', 'I hate you 😘', 'I hate you too 🥰', 'I need some time to think 🙈'],
+  boyfriend: ['Miss you ❤️', 'Thinking of you', 'Can\'t wait to see you', 'Love you! 😘', 'I hate you 😘', 'I hate you too 🥰', 'I need some time to think 🙈'],
+  husband: ['Coming home soon?', 'Love you ❤️', 'Dinner\'s ready!', 'Miss you darling', 'I hate you 😘', 'I hate you too 🥰', 'I need some time to think 🙈'],
+  wife: ['Coming home soon?', 'Love you ❤️', 'What should we eat?', 'Miss you darling', 'I hate you 😘', 'I hate you too 🥰', 'I need some time to think 🙈'],
 };
 
 export const relationshipIcon: Record<RelationshipType, LucideIcon> = {
