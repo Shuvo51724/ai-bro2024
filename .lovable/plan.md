@@ -1,18 +1,30 @@
-## Goal
+## Diagnosis
 
-Make the preview URL (`preview--ai-bro2024.lovable.app`) accessible to anyone without requiring a Lovable platform login.
+The white screen happens on the **preview URL** (`https://id-preview--4d40f181-….lovable.app`). This URL is a Lovable editor preview and always sits behind Lovable's auth bridge — it tries to redirect to `lovable.dev/auth-bridge?...` and shows white if the visitor isn't signed into Lovable.
 
-## What I'll Do
+Verified the **published URL** (`https://ai-bro2024.lovable.app`) loads correctly and shows the ChatVibe login page — no fix needed there. Publish visibility is already `public`.
 
-Update the project's publish visibility setting from `private` to `public` using the `publish_settings--update_visibility` tool.
+```text
+preview URL     → requires Lovable login (always)        → white for guests
+published URL   → public, shows ChatVibe login           → works
+```
 
-## Effect
+## What to do
 
-- **Public site** (`https://ai-bro2024.lovable.app`) — already public, no change.
-- **Preview site** (`https://preview--ai-bro2024.lovable.app`) — will become accessible to anyone with the link, no Lovable login required.
+There is no code change that can make the `id-preview--…` URL publicly accessible. That URL is reserved for editing inside Lovable.
 
-## Note
+**Share the published URL instead:**
 
-This affects visibility only — your app's own ChatVibe sign-in screen still protects user data via Supabase Auth. Visitors will reach the login screen but cannot access protected routes without an account.
+```text
+https://ai-bro2024.lovable.app
+```
 
-Approve to apply.
+Anyone can open it without a Lovable account and will see the ChatVibe sign-in screen.
+
+## If a temporary public preview is also needed
+
+For a time-limited public preview link (7 days, no Lovable login required), use **Share → Share preview** in the Lovable editor. That generates a public preview URL distinct from the editor preview URL.
+
+## No code changes required
+
+This plan does not modify the codebase. Approving simply confirms the explanation; I'll then send the working public link and instructions in the next reply.
