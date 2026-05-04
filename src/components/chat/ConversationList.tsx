@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { usePresenceTick, isUserOnline } from '@/lib/presence';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -11,10 +11,10 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { safeDistanceToNow } from '@/lib/date-utils';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import SearchUsersDialog from './SearchUsersDialog';
-import CreateGroupDialog from './CreateGroupDialog';
-import UserProfileSheet from './UserProfileSheet';
-import PinLockDialog from './PinLockDialog';
+const SearchUsersDialog = lazy(() => import('./SearchUsersDialog'));
+const CreateGroupDialog = lazy(() => import('./CreateGroupDialog'));
+const UserProfileSheet = lazy(() => import('./UserProfileSheet'));
+const PinLockDialog = lazy(() => import('./PinLockDialog'));
 import { useToast } from '@/hooks/use-toast';
 import {
   relationshipIcon,
@@ -458,18 +458,24 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
         </div>
       </ScrollArea>
 
-      <SearchUsersDialog open={showSearch} onOpenChange={setShowSearch} onConversationCreated={(id) => {
-        onSelectConversation(id);
-        fetchConversations();
-      }} />
-      <CreateGroupDialog open={showGroup} onOpenChange={setShowGroup} onGroupCreated={(id) => {
-        onSelectConversation(id);
-        fetchConversations();
-      }} />
-      <UserProfileSheet open={showProfile} onOpenChange={setShowProfile} />
-      <PinLockDialog
-        open={showPinDialog}
-        onOpenChange={setShowPinDialog}
+      <Suspense fallback={null}>
+        {showSearch && (
+          <SearchUsersDialog open={showSearch} onOpenChange={setShowSearch} onConversationCreated={(id) => {
+            onSelectConversation(id);
+            fetchConversations();
+          }} />
+        )}
+        {showGroup && (
+          <CreateGroupDialog open={showGroup} onOpenChange={setShowGroup} onGroupCreated={(id) => {
+            onSelectConversation(id);
+            fetchConversations();
+          }} />
+        )}
+        {showProfile && <UserProfileSheet open={showProfile} onOpenChange={setShowProfile} />}
+        {showPinDialog && (
+        <PinLockDialog
+          open={showPinDialog}
+          onOpenChange={setShowPinDialog}
         mode={pinMode}
         onSuccess={() => pendingAction?.()}
       />
