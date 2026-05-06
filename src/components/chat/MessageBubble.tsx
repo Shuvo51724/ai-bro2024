@@ -595,17 +595,17 @@ const MessageBubble = ({
                   {formatDuration(videoDuration)}
                 </div>
               )}
-              <a
-                href={sanitizeUrl(msg.file_url) || '#'}
-                target="_blank"
-                rel="noopener noreferrer"
-                download={msg.file_name || true}
-                onClick={(e) => e.stopPropagation()}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (msg.file_url) downloadFile(msg.file_url, msg.file_name || 'video.mp4');
+                }}
                 className="absolute right-2 top-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-background/85 text-foreground backdrop-blur transition-opacity hover:bg-background sm:opacity-0 sm:group-hover/msg:opacity-100"
                 aria-label="Download video"
               >
                 <Download className="h-3.5 w-3.5" />
-              </a>
+              </button>
             </div>
           )}
 
