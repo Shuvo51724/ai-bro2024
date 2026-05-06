@@ -924,7 +924,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       {uploadProgress && (
         <div className="border-t border-border bg-secondary/20 px-3 sm:px-4 py-2 min-w-0">
           <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground min-w-0">
-            <span className="truncate min-w-0 flex-1">Uploading {uploadProgress.name}</span>
+            <span className="truncate min-w-0 flex-1">
+              {uploadProgress.total && uploadProgress.total > 1
+                ? `Uploading ${uploadProgress.index}/${uploadProgress.total} — ${uploadProgress.name}`
+                : `Uploading ${uploadProgress.name}`}
+            </span>
             <span className="shrink-0">{uploadProgress.percent}%</span>
           </div>
           <Progress value={uploadProgress.percent} className="h-1.5" />
