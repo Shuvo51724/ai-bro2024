@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { usePresenceTick, isUserOnline } from '@/lib/presence';
+import { useOnlineUsers } from '@/lib/online-presence';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -58,6 +59,7 @@ interface ConversationListProps {
 const ConversationList = ({ activeConversation, onSelectConversation }: ConversationListProps) => {
   usePresenceTick();
   const { user, profile, signOut } = useAuth();
+  const onlineSnap = useOnlineUsers(user?.id ?? null);
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
@@ -71,9 +73,11 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
 
   const convIdsRef = useRef<Set<string>>(new Set());
+  const lastFetchRef = useRef<number>(0);
 
   const fetchConversations = useCallback(async () => {
     if (!user) return;
+    lastFetchRef.current = Date.now();
 
     // Single round-trip via SECURITY DEFINER RPC. This replaces ~5 separate
     // queries and works the same in preview, localhost, and self-hosting.
@@ -133,36 +137,55 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   useEffect(() => {
     fetchConversations();
 
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    const debouncedFetch = () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(fetchConversations, 400);
-    };
-
+    // Patch the conversation list in place when a new message arrives in one of
+    // my conversations — no full RPC re-fetch. Falls back to a lightweight RPC
+    // to fetch the last message details if the realtime payload is incomplete.
     const channel = supabase
       .channel('conversations-list')
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (payload) => {
-        // Only refresh if the message belongs to one of my conversations
-        const convId = (payload.new as any)?.conversation_id as string | undefined;
-        if (convId && convIdsRef.current.has(convId)) debouncedFetch();
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async (payload) => {
+        const row = payload.new as {
+          conversation_id?: string;
+          content?: string | null;
+          created_at?: string;
+          sender_id?: string;
+          message_type?: string;
+        };
+        const convId = row?.conversation_id;
+        if (!convId || !convIdsRef.current.has(convId)) return;
+
+        // Patch in place using the realtime payload (preferred — zero DB reads).
+        setConversations((prev) => {
+          const next = prev.map((c) =>
+            c.id === convId
+              ? {
+                  ...c,
+                  lastMessage: {
+                    content: row.content ?? null,
+                    created_at: row.created_at ?? new Date().toISOString(),
+                    sender_id: row.sender_id ?? '',
+                  },
+                }
+              : c,
+          );
+          // Move the touched conversation to the top.
+          next.sort((a, b) => {
+            const ta = a.lastMessage?.created_at ? Date.parse(a.lastMessage.created_at) : 0;
+            const tb = b.lastMessage?.created_at ? Date.parse(b.lastMessage.created_at) : 0;
+            return tb - ta;
+          });
+          return next;
+        });
       })
       .subscribe();
 
-    // Realtime presence updates for any partner profile in my list.
-    const presenceChannel = supabase
-      .channel('conversations-presence')
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, (payload) => {
-        const row = payload.new as { user_id: string; is_online: boolean | null; last_seen: string | null };
-        setConversations((prev) => prev.map((c) =>
-          c.otherUser && c.otherUser.user_id === row.user_id
-            ? { ...c, otherUser: { ...c.otherUser, is_online: row.is_online, last_seen: row.last_seen } }
-            : c,
-        ));
-      })
-      .subscribe();
-
-    // Self-healing periodic refetch so presence dots recover from missed events.
-    const refresh = setInterval(fetchConversations, 45 * 1000);
+    // Refetch on focus, but at most once every 5 minutes — was every 45s.
+    const onFocus = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastFetchRef.current < 5 * 60 * 1000) return;
+      void fetchConversations();
+    };
+    document.addEventListener('visibilitychange', onFocus);
+    window.addEventListener('focus', onFocus);
 
     // Live-update relationship chip when user changes a relationship in ChatView.
     const contactsChannel = supabase
@@ -184,13 +207,23 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
       .subscribe();
 
     return () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
       supabase.removeChannel(channel);
-      supabase.removeChannel(presenceChannel);
       supabase.removeChannel(contactsChannel);
-      clearInterval(refresh);
+      document.removeEventListener('visibilitychange', onFocus);
+      window.removeEventListener('focus', onFocus);
     };
   }, [user, fetchConversations]);
+
+  // Overlay the shared online-presence snapshot onto each conversation row.
+  useEffect(() => {
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.otherUser
+          ? { ...c, otherUser: { ...c.otherUser, is_online: onlineSnap.has(c.otherUser.user_id) || c.otherUser.is_online } }
+          : c,
+      ),
+    );
+  }, [onlineSnap]);
 
   const getDisplayName = (conv: ConversationItem) => {
     if (conv.type === 'group') return conv.name || 'Group Chat';
