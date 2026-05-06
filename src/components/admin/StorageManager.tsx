@@ -52,6 +52,11 @@ interface CleanupRun {
   expired_stories_deleted: number;
   story_orphans_deleted: number;
   attachment_orphans_deleted: number;
+  page_visits_deleted?: number;
+  user_sessions_deleted?: number;
+  notifications_deleted?: number;
+  cleanup_runs_deleted?: number;
+  orphan_story_views_deleted?: number;
   error: string | null;
 }
 
@@ -173,7 +178,7 @@ const StorageManager = () => {
       const d = data as any;
       toast({
         title: "Cleanup finished",
-        description: `Removed ${d.expiredStories ?? 0} expired stories, ${d.storyOrphans ?? 0} story orphans, ${d.attachmentOrphans ?? 0} attachment orphans.`,
+        description: `Stories: ${d.expiredStories ?? 0} • Story files: ${d.storyOrphans ?? 0} • Attach files: ${d.attachmentOrphans ?? 0} • Visits: ${d.pageVisits ?? 0} • Sessions: ${d.userSessions ?? 0} • Notifs: ${d.notifications ?? 0} • Old logs: ${d.cleanupRuns ?? 0} • Orphan views: ${d.orphanStoryViews ?? 0}`,
       });
     } catch (err: any) {
       toast({ title: "Cleanup failed", description: err.message, variant: "destructive" });
