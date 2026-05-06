@@ -939,6 +939,10 @@ export type Database = {
       cleanup_old_rows: { Args: never; Returns: Json }
       generate_unique_id: { Args: never; Returns: string }
       get_chat_bootstrap: { Args: { _conversation_id: string }; Returns: Json }
+      get_conversation_last_message: {
+        Args: { _conversation_id: string }
+        Returns: Json
+      }
       get_conversation_summaries: { Args: never; Returns: Json }
       get_db_health: { Args: never; Returns: Json }
       has_role: {
