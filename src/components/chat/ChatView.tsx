@@ -89,6 +89,16 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number; index?: number; total?: number } | null>(null);
   const [recording, setRecording] = useState(false);
+  // Files staged for sending — shown as thumbnails above the input.
+  const [pendingFiles, setPendingFiles] = useState<{ id: string; file: File; previewUrl?: string }[]>([]);
+
+  // Revoke object URLs on cleanup to avoid leaks.
+  useEffect(() => {
+    return () => {
+      pendingFiles.forEach((p) => p.previewUrl && URL.revokeObjectURL(p.previewUrl));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const { reactionsByMessage, toggle: toggleReaction, trackMessageIds } =
     useMessageReactions(conversationId);
