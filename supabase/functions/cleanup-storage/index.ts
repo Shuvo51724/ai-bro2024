@@ -16,6 +16,11 @@ Deno.serve(async (req) => {
     expiredStories: 0,
     storyOrphans: 0,
     attachmentOrphans: 0,
+    pageVisits: 0,
+    userSessions: 0,
+    notifications: 0,
+    cleanupRuns: 0,
+    orphanStoryViews: 0,
   };
 
   // Optional body: { trigger: 'manual' | 'scheduled' }
@@ -74,6 +79,18 @@ Deno.serve(async (req) => {
     }
     result.attachmentOrphans = await pruneBucket(admin, "message-attachments", attUrls);
 
+    // 4. Row-level cleanup (page_visits, user_sessions, notifications, cleanup_runs, orphan story_views)
+    try {
+      const { data: rowResult, error: rowErr } = await admin.rpc("cleanup_old_rows");
+      if (!rowErr && rowResult) {
+        result.pageVisits = (rowResult as any).page_visits ?? 0;
+        result.userSessions = (rowResult as any).user_sessions ?? 0;
+        result.notifications = (rowResult as any).notifications ?? 0;
+        result.cleanupRuns = (rowResult as any).cleanup_runs ?? 0;
+        result.orphanStoryViews = (rowResult as any).orphan_story_views ?? 0;
+      }
+    } catch { /* non-fatal */ }
+
     if (runId) {
       await admin.from("cleanup_runs").update({
         status: "success",
@@ -81,6 +98,11 @@ Deno.serve(async (req) => {
         expired_stories_deleted: result.expiredStories,
         story_orphans_deleted: result.storyOrphans,
         attachment_orphans_deleted: result.attachmentOrphans,
+        page_visits_deleted: result.pageVisits,
+        user_sessions_deleted: result.userSessions,
+        notifications_deleted: result.notifications,
+        cleanup_runs_deleted: result.cleanupRuns,
+        orphan_story_views_deleted: result.orphanStoryViews,
       }).eq("id", runId);
     }
     return json({ ok: true, ...result });
@@ -94,6 +116,11 @@ Deno.serve(async (req) => {
         expired_stories_deleted: result.expiredStories,
         story_orphans_deleted: result.storyOrphans,
         attachment_orphans_deleted: result.attachmentOrphans,
+        page_visits_deleted: result.pageVisits,
+        user_sessions_deleted: result.userSessions,
+        notifications_deleted: result.notifications,
+        cleanup_runs_deleted: result.cleanupRuns,
+        orphan_story_views_deleted: result.orphanStoryViews,
       }).eq("id", runId);
     }
     return json({ error: message, ...result }, 500);
