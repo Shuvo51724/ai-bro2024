@@ -512,7 +512,14 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             (p) => setUploadProgress({ name: file.name, percent: p.percent, index: i + 1, total })
           );
           const isImage = file.type.startsWith('image/');
-          await sendMessage(file.name, isImage ? 'image' : 'file', publicUrl, file.name);
+          const type = file.type.startsWith('image/')
+            ? 'image'
+            : file.type.startsWith('video/')
+              ? 'video'
+              : file.type.startsWith('audio/')
+                ? 'audio'
+                : 'file';
+          await sendMessage(file.name, type, publicUrl, file.name);
         } catch (err: any) {
           toast({ title: `Upload failed: ${file.name}`, description: err?.message || 'Unknown error', variant: 'destructive' });
         }
