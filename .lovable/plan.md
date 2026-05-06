@@ -1,57 +1,77 @@
-## Problem
+# System Health Widget for Admin Dashboard
 
-Both your custom domain `https://es.fatehtex.com/` AND the Lovable preview show a white screen with this runtime error in the browser console:
+Add a new admin dashboard tab that tracks disk usage, table growth, and cleanup effectiveness over time — so you can verify that cleanup jobs and indexing are actually reducing I/O pressure.
 
-```
-ReferenceError: Cannot access '_' before initialization
-  at assets/charts-BDhQkYNB.js
-```
+## What you'll see
 
-This is a **JavaScript bundle bug**, not a hosting/Hostinger/DNS issue. The site is reaching the browser fine — it just crashes on load before React can render.
+A new **"System Health"** tab in `/admin`, alongside Users / Storage / Analytics, with four sections:
 
-## Root Cause
+### 1. Live Database Stats (top row, 4 cards)
+- **Total DB Size** — full Postgres database size (MB/GB)
+- **Largest Table** — name + size of biggest table right now
+- **Total Rows (tracked tables)** — sum of rows across hot tables
+- **Last Snapshot** — when health data was last captured
 
-In `vite.config.ts` the `build.rollupOptions.output.manualChunks` rule splits libraries into custom chunks:
+### 2. Table Size Breakdown (table)
+Live snapshot of every public table with:
+- Table name
+- Row count
+- Total size (data + indexes)
+- Index size
+- Growth vs. 24h ago (▲ +1.2 MB / ▼ -300 KB)
 
-```ts
-if (id.includes("recharts") || id.includes("d3-")) return "charts";
-```
+Sorted by size descending. This makes it obvious which table is growing fastest (likely `messages`, `page_visits`, `user_sessions`).
 
-This is a known Vite + recharts problem. Recharts and its many `d3-*` sub-packages have **circular dependencies between each other**. When Rollup forces them all into a single `charts` chunk *separate* from the rest of `node_modules`, the initialization order becomes wrong and a module tries to read a variable (`_`) before its declaration runs → "Cannot access '_' before initialization" → white screen.
+### 3. Growth Trend Chart (line chart, last 30 days)
+Multi-line chart showing daily size of the top 5 tables. Lets you visually confirm:
+- After cleanup → the line drops
+- After indexing → growth slope flattens
 
-The same risk exists with the over-aggressive React vendor splitting (the rule splits `react-router` into one chunk and `react`/`react-dom`/`scheduler` into another, which can also produce TDZ issues).
+### 4. Cleanup Effectiveness (small panel)
+- Rows deleted in last cleanup run
+- Disk freed estimate (rows × avg row size)
+- Link to the existing Storage tab for "Run cleanup now"
 
-This only shows up in **production builds** (which is why it broke on Hostinger and the published preview), and the editor preview was just hiding it behind the auth gate we discussed last turn.
+## How the data is collected
 
-## Fix
+Postgres doesn't expose live I/O numbers via the JS client, so we capture **snapshots** of `pg_total_relation_size()` and `pg_stat_user_tables` and store them in a small history table. The chart reads from this history.
 
-Simplify `vite.config.ts` `manualChunks` so it does NOT pull `recharts` / `d3-*` out into their own chunk, and stop fragmenting React across multiple chunks. Vite/Rollup's automatic chunking already handles these correctly.
+### Technical details
 
-Concretely, replace the `manualChunks` function with a much smaller, safe version that only splits libraries that are known to be safe to isolate:
+**1. New table: `db_size_snapshots`**
+- `table_name` (text)
+- `total_bytes` (bigint) — pg_total_relation_size
+- `index_bytes` (bigint) — pg_indexes_size
+- `row_estimate` (bigint) — from pg_stat_user_tables.n_live_tup
+- `captured_at` (timestamptz)
+- RLS: only admins can read; only the edge function (service role) writes
 
-```ts
-manualChunks(id) {
-  if (!id.includes("node_modules")) return;
-  if (id.includes("@supabase")) return "supabase";
-  if (id.includes("emoji-mart") || id.includes("@emoji-mart")) return "emoji";
-  if (id.includes("framer-motion")) return "motion";
-  if (id.includes("embla-carousel")) return "embla";
-  // Let Vite handle react, react-dom, react-router, recharts, d3, radix, lucide, date-fns automatically.
-}
-```
+**2. New SECURITY DEFINER function: `get_db_health()`**
+Returns current sizes for all public tables in one call. Used for the live "right now" view without needing a snapshot.
 
-This keeps the useful caching wins (Supabase, emoji-mart, framer-motion, embla are large and self-contained) while letting Rollup keep recharts+d3 and React+react-router co-located so initialization order is correct.
+**3. New edge function: `capture-db-snapshot`**
+- Iterates public tables, writes one row per table to `db_size_snapshots`
+- Can be triggered manually from the UI ("Capture snapshot now" button)
+- Scheduled via pg_cron to run every 6 hours so the trend chart fills in automatically
 
-## Steps
+**4. New component: `src/components/admin/SystemHealthPanel.tsx`**
+- Calls `get_db_health()` for live cards + table
+- Reads `db_size_snapshots` aggregated by day for the trend chart (uses existing `recharts`)
+- "Capture now" + "Refresh" buttons
 
-1. Edit `vite.config.ts` — replace the `manualChunks` function with the safe version above.
-2. That's the only code change needed.
-3. After it's applied, the preview will rebuild automatically and stop showing a white screen.
-4. For your Hostinger deployment at `es.fatehtex.com`: re-run your build (`npm run build`) and re-upload the new `dist/` folder. The white screen will be gone.
+**5. Wire into `Admin.tsx`**
+Add a fourth `<TabsTrigger value="health">System Health</TabsTrigger>` next to Analytics.
 
-## Notes
+## What this does NOT do
 
-- No environment variable / `.env` issue here — the bundled `VITE_SUPABASE_URL` and key are baked into the build correctly (the error happens *before* Supabase is even touched).
-- No DNS / Hostinger config issue — the file is being served fine, it just crashes on parse.
-- No database / RLS / auth changes needed.
-- Your `src/main.tsx` redirect logic for `id-preview--*.lovable.app` is fine and will keep working.
+- Doesn't show real-time CPU/memory I/O percentages (that "62%" gauge lives in the Cloud provider's infra layer and isn't exposed to the database). Instead it gives you the actionable signal: **which tables are growing and how fast** — which is the underlying cause of high I/O.
+- Doesn't auto-clean anything — it's a monitoring widget. Cleanup stays in the existing Storage tab.
+
+## Files touched
+
+- **NEW** migration: `db_size_snapshots` table + RLS + `get_db_health()` function + pg_cron schedule
+- **NEW** `supabase/functions/capture-db-snapshot/index.ts`
+- **NEW** `src/components/admin/SystemHealthPanel.tsx`
+- **EDIT** `src/pages/Admin.tsx` — add the new tab
+
+Approve and I'll build it.

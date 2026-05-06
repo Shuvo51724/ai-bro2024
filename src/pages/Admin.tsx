@@ -19,6 +19,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import StorageManager from '@/components/admin/StorageManager';
 import AdminPasswordGate from '@/components/admin/AdminPasswordGate';
 import AnalyticsPanel from '@/components/admin/AnalyticsPanel';
+import SystemHealthPanel from '@/components/admin/SystemHealthPanel';
 
 type Profile = Tables<'profiles'>;
 
@@ -155,6 +156,7 @@ const Admin = () => {
             <TabsTrigger value="users">Users</TabsTrigger>
             <TabsTrigger value="storage">Storage</TabsTrigger>
             <TabsTrigger value="analytics">Analytics</TabsTrigger>
+            <TabsTrigger value="health">System Health</TabsTrigger>
           </TabsList>
 
           <TabsContent value="users" className="space-y-6 mt-4">
@@ -248,6 +250,10 @@ const Admin = () => {
 
           <TabsContent value="analytics" className="mt-4">
             <AnalyticsPanel />
+          </TabsContent>
+
+          <TabsContent value="health" className="mt-4">
+            <SystemHealthPanel />
           </TabsContent>
         </Tabs>
       </div>
