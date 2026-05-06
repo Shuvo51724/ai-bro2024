@@ -166,6 +166,33 @@ export type Database = {
         }
         Relationships: []
       }
+      db_size_snapshots: {
+        Row: {
+          captured_at: string
+          id: string
+          index_bytes: number
+          row_estimate: number
+          table_name: string
+          total_bytes: number
+        }
+        Insert: {
+          captured_at?: string
+          id?: string
+          index_bytes?: number
+          row_estimate?: number
+          table_name: string
+          total_bytes?: number
+        }
+        Update: {
+          captured_at?: string
+          id?: string
+          index_bytes?: number
+          row_estimate?: number
+          table_name?: string
+          total_bytes?: number
+        }
+        Relationships: []
+      }
       message_deletions: {
         Row: {
           created_at: string
@@ -893,9 +920,11 @@ export type Database = {
       }
     }
     Functions: {
+      capture_db_snapshot: { Args: never; Returns: number }
       generate_unique_id: { Args: never; Returns: string }
       get_chat_bootstrap: { Args: { _conversation_id: string }; Returns: Json }
       get_conversation_summaries: { Args: never; Returns: Json }
+      get_db_health: { Args: never; Returns: Json }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
