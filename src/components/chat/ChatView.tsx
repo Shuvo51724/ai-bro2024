@@ -21,6 +21,8 @@ import { useToast } from '@/hooks/use-toast';
 import { useMessageReactions } from '@/hooks/useMessageReactions';
 import { logDebug } from '@/lib/debug-bus';
 import { safeFormat } from '@/lib/date-utils';
+import { useSeenBatcher } from '@/hooks/useSeenBatcher';
+import { useOnlineUsers } from '@/lib/online-presence';
 
 type RelationshipType = Database['public']['Enums']['relationship_type'];
 
@@ -92,9 +94,17 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     useMessageReactions(conversationId);
 
   // Keep reactions hook aware of the current message ids for realtime filtering.
+  // Only re-track when the visible window actually changes (first/last/length),
+  // not on every reaction or edit — this prevents resubscribing per message.
+  const firstMsgId = messages[0]?.id;
+  const lastMsgId = messages[messages.length - 1]?.id;
   useEffect(() => {
     trackMessageIds(messages.map((m) => m.id));
-  }, [messages, trackMessageIds]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firstMsgId, lastMsgId, messages.length, trackMessageIds]);
+
+  // Batched read-receipt writer — collapses many upserts into one network call.
+  const markSeenBatched = useSeenBatcher();
 
   useEffect(() => { participantsRef.current = participants; }, [participants]);
 
@@ -134,81 +144,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     setHasMore((data?.length || 0) === 50);
   }, [loadingOlder, messages, conversationId, toast]);
 
-  // Robust seen-mark: awaits the upsert, retries once after auth refresh on 401-style failures.
-  const markSeen = useCallback(
-    async (messageIds: string[]) => {
-      if (!user) {
-        logDebug('auth', 'ChatView.markSeen', 'skipped: no user');
-        return;
-      }
-      if (!messageIds.length) return;
-
-      // Surface auth state up-front: PostgREST will return 401 / RLS denial if
-      // the JWT isn't being attached, and the error message isn't always obvious.
-      try {
-        const { data: sess } = await supabase.auth.getSession();
-        if (!sess?.session) {
-          logDebug('auth', 'ChatView.markSeen', 'skipped: no active session');
-          return;
-        }
-      } catch (e) {
-        logDebug('auth', 'ChatView.markSeen', 'getSession threw', e);
-      }
-
-      const rows = messageIds.map((id) => ({ message_id: id, user_id: user.id }));
-      const attempt = () =>
-        supabase
-          .from('message_seen_by')
-          .upsert(rows, { onConflict: 'message_id,user_id', ignoreDuplicates: true });
-      let { error } = await attempt();
-      if (error) {
-        const msg = (error.message || '').toLowerCase();
-        const code = (error as any)?.code as string | undefined;
-        const status = (error as any)?.status as number | undefined;
-        const looksAuth =
-          msg.includes('jwt') ||
-          msg.includes('refresh') ||
-          msg.includes('auth') ||
-          status === 401 ||
-          code === 'PGRST301' ||
-          code === 'PGRST302' ||
-          (!msg && (status === 401 || status === 403));
-        const looksRls = msg.includes('row-level security') || msg.includes('violates') || (error as any)?.code === '42501';
-        logDebug(looksAuth ? 'auth' : looksRls ? 'rls' : 'error', 'ChatView.markSeen',
-          `upsert failed (${messageIds.length} ids): ${error.message}`,
-          { code, status, ids: messageIds.slice(0, 5) });
-        if (looksAuth) {
-          try {
-            await supabase.auth.refreshSession();
-            logDebug('auth', 'ChatView.markSeen', 'refreshSession ok, retrying');
-            ({ error } = await attempt());
-            if (error) {
-              logDebug('auth', 'ChatView.markSeen', `retry still failed: ${error.message}`);
-            } else {
-              logDebug('seen', 'ChatView.markSeen', `retry ok (${messageIds.length} ids)`);
-            }
-          } catch (e) {
-            logDebug('auth', 'ChatView.markSeen', 'refreshSession threw', e);
-          }
-        }
-        if (error) {
-          console.warn('[seen] upsert failed', error);
-          if (!seenAuthWarnedRef.current && looksAuth) {
-            seenAuthWarnedRef.current = true;
-            toast({
-              title: 'Session expired',
-              description: 'Please sign in again so read receipts can sync.',
-              variant: 'destructive',
-            });
-          }
-        }
-      } else {
-        logDebug('seen', 'ChatView.markSeen', `marked ${messageIds.length} as seen`,
-          { ids: messageIds.slice(0, 5) });
-      }
-    },
-    [user, toast],
-  );
+  // Thin wrapper kept for call-site compatibility — delegates to the batcher.
+  const markSeen = useCallback((ids: string[]) => markSeenBatched(ids), [markSeenBatched]);
 
   useEffect(() => {
     if (!user || !conversationId) return;
@@ -382,37 +319,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     };
   }, [conversationId, user, scrollToBottom, markSeen]);
 
-  // Realtime: keep recipient online status fresh so WhatsApp-style ticks update live.
-  useEffect(() => {
-    if (!user) return;
-    const channel = supabase
-      .channel(`presence-${conversationId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'profiles' },
-        (payload) => {
-          const row = payload.new as { user_id: string; is_online: boolean | null; last_seen: string | null };
-          const currentOtherIds = participantsRef.current
-            .map((p) => p.user_id)
-            .filter((id) => id !== user.id);
-          if (!currentOtherIds.includes(row.user_id)) return;
-          setParticipants((prev) =>
-            prev.map((p) =>
-              p.user_id === row.user_id
-                ? { ...p, is_online: row.is_online, last_seen: row.last_seen }
-                : p,
-            ),
-          );
-          setOtherUser((prev) =>
-            prev && prev.user_id === row.user_id
-              ? ({ ...prev, is_online: row.is_online, last_seen: row.last_seen } as typeof prev)
-              : prev,
-          );
-        },
-      )
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [conversationId, user]);
+  // Recipient presence is now driven by a shared Supabase Presence channel
+  // ("online-users") instead of broadcasting profile UPDATE rows over realtime.
+  // See `useOnlineUsersOverlay` below.
 
     // Realtime: keep relationship in sync with reciprocal updates from sync_relationship trigger.
   useEffect(() => {
@@ -697,39 +606,19 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     return () => clearInterval(id);
   }, []);
 
-  // Self-healing presence refetch: every 30s pull is_online/last_seen for the
-  // other participants so the header recovers if a postgres_changes UPDATE was
-  // missed (RLS reconnects, dropped sockets, background tabs, etc.).
+  // Live online overlay from the shared Presence channel.
+  const onlineSnap = useOnlineUsers(user?.id ?? null);
   useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-    const refetch = async () => {
-      const otherIds = participantsRef.current
-        .map((p) => p.user_id)
-        .filter((id) => id !== user.id);
-      if (!otherIds.length) return;
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('user_id, is_online, last_seen')
-        .in('user_id', otherIds);
-      if (cancelled || error || !data) return;
-      const byId = new Map(data.map((r) => [r.user_id, r]));
-      setParticipants((prev) =>
-        prev.map((p) => {
-          const r = byId.get(p.user_id);
-          return r ? { ...p, is_online: r.is_online, last_seen: r.last_seen } : p;
-        }),
-      );
-      setOtherUser((prev) => {
-        if (!prev) return prev;
-        const r = byId.get(prev.user_id);
-        return r ? ({ ...prev, is_online: r.is_online, last_seen: r.last_seen } as typeof prev) : prev;
-      });
-    };
-    void refetch();
-    const id = setInterval(refetch, 30 * 1000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [conversationId, user]);
+    if (!onlineSnap.size && participantsRef.current.length === 0) return;
+    setParticipants((prev) =>
+      prev.map((p) =>
+        p.user_id === user?.id ? p : { ...p, is_online: onlineSnap.has(p.user_id) || p.is_online },
+      ),
+    );
+    setOtherUser((prev) =>
+      prev ? ({ ...prev, is_online: onlineSnap.has(prev.user_id) || prev.is_online } as typeof prev) : prev,
+    );
+  }, [onlineSnap, user?.id]);
 
   // Any other participant currently online → drives WhatsApp-style double-check.
   // Treat a recent (< 90s) last_seen as online too — accounts for the heartbeat

@@ -71,20 +71,27 @@ export function useMessageReactions(conversationId: string | null | undefined) {
     return () => { cancelled = true; };
   }, [conversationId, trackedIds]);
 
-  // Realtime subscription stays scoped to the conversation channel name.
+  // Realtime subscription scoped to the *currently tracked* message ids using
+  // postgres_changes `in.()` filter, so we don't receive every reaction in the DB.
+  // Re-subscribe only when the tracked window actually changes (key: first+last+count).
+  const trackedKey = trackedIds.length
+    ? `${trackedIds[0]}|${trackedIds[trackedIds.length - 1]}|${trackedIds.length}`
+    : '';
+
   useEffect(() => {
-    if (!conversationId) return;
+    if (!conversationId || trackedIds.length === 0) return;
+
+    // postgres_changes filter format: `column=in.(uuid1,uuid2,...)`
+    const filter = `message_id=in.(${trackedIds.join(',')})`;
 
     const channel = supabase
-      .channel(`reactions-${conversationId}`)
+      .channel(`reactions-${conversationId}-${trackedIds.length}`)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'message_reactions' },
+        { event: 'INSERT', schema: 'public', table: 'message_reactions', filter },
         (payload) => {
           const r = payload.new as ReactionRow;
-          if (!knownMessageIds.current.has(r.message_id)) return;
           setRows((prev) => {
-            // Dedup by (message_id, user_id, emoji) to merge with optimistic rows.
             const filtered = prev.filter(
               (x) => !(x.message_id === r.message_id && x.user_id === r.user_id && x.emoji === r.emoji),
             );
@@ -94,7 +101,7 @@ export function useMessageReactions(conversationId: string | null | undefined) {
       )
       .on(
         'postgres_changes',
-        { event: 'DELETE', schema: 'public', table: 'message_reactions' },
+        { event: 'DELETE', schema: 'public', table: 'message_reactions', filter },
         (payload) => {
           const r = payload.old as Partial<ReactionRow>;
           if (!r.id) return;
@@ -106,7 +113,8 @@ export function useMessageReactions(conversationId: string | null | undefined) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [conversationId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, trackedKey]);
 
   const reactionsByMessage = useMemo(() => {
     const out: Record<string, AggregatedReaction[]> = {};
