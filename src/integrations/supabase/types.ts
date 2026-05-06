@@ -957,6 +957,7 @@ export type Database = {
         Returns: boolean
       }
       open_view_once_message: { Args: { _message_id: string }; Returns: Json }
+      purge_old_notifications: { Args: never; Returns: number }
     }
     Enums: {
       app_role: "user" | "admin"
