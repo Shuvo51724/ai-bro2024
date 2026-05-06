@@ -1,59 +1,49 @@
+# Fix Message Actions Overlapping Bubbles on Mobile
+
 ## Problem
 
-When a user sends a video in chat, it shows up as a generic file attachment (download-only link) instead of an inline player with preview, duration, and download button.
+On mobile, every message bubble shows two small floating buttons (😊 reaction picker + ⋯ menu) absolutely positioned **inside the top corner of the bubble**. This causes two issues:
 
-There are two underlying causes:
+1. **They cover the message content** — short messages like "su..." get hidden behind the buttons (visible in the screenshot).
+2. **They rely on `group-hover`** — hover doesn't exist on touch devices, so the buttons are either invisible or stuck visible (depending on focus state), making the UX broken either way.
 
-1. **Wrong message type on upload.** In `src/components/chat/ChatView.tsx` (`uploadPendingFiles`, line ~514), every non-image upload is sent as `message_type: 'file'`:
-   ```ts
-   const isImage = file.type.startsWith('image/');
-   await sendMessage(file.name, isImage ? 'image' : 'file', publicUrl, file.name);
-   ```
-   `MessageBubble.tsx` only renders the inline `<video>` player when `msg.message_type === 'video'`, so videos never hit that branch and just fall into the file-row UI.
+On desktop (`sm+`) the buttons sit *outside* the bubble (`-left-20` / `-right-20`) which works fine — that should stay.
 
-2. **Download attribute is ignored cross-origin.** Even on the existing video player (line ~597 in `MessageBubble.tsx`), the download button is a plain `<a href={file_url} download>`. Because Supabase Storage is a different origin than the app, browsers ignore `download=` and either navigate away or open the video in a new tab — no actual file save. The same issue affects the image download button.
+## Solution
 
-## Fix
+On mobile, **remove the in-bubble overlay entirely** and instead trigger a unified action sheet via **long-press on the bubble** (the long-press timer already exists — it currently only opens the reaction picker).
 
-### 1. Tag video uploads correctly (`src/components/chat/ChatView.tsx`)
+Behaviour:
+- **Tap a bubble** → nothing changes (text selection, links, media still work).
+- **Long-press a bubble (~500ms)** → opens a bottom sheet with: a row of quick-reaction emojis on top + a list of actions (Reply, Edit if mine+text, Unsend if mine, Delete for me).
+- **Desktop hover** → keeps the existing outside-the-bubble button cluster, unchanged.
 
-In `uploadPendingFiles`, derive the message type from the MIME prefix:
-```ts
-const type = file.type.startsWith('image/')
-  ? 'image'
-  : file.type.startsWith('video/')
-    ? 'video'
-    : file.type.startsWith('audio/')
-      ? 'audio'
-      : 'file';
-await sendMessage(file.name, type, publicUrl, file.name);
-```
-This routes videos to the existing inline `<video controls>` card in `MessageBubble.tsx` (already implemented at lines 553–609), giving users preview, scrubber, duration overlay, and the floating download button.
+This matches the pattern used by Messenger, WhatsApp and iMessage on mobile, and removes any visual overlap with message content.
 
-### 2. Add a blob-based downloader for cross-origin media
+## Changes — `src/components/chat/MessageBubble.tsx`
 
-Create `src/lib/download-utils.ts` exporting `downloadFile(url, filename)` that:
-- `fetch`es the URL, reads it as a blob,
-- creates an object URL, triggers a synthetic `<a download>` click, then revokes,
-- falls back to `window.open(url, '_blank')` on fetch failure (e.g. CORS).
+1. **Hide the floating button cluster on mobile** — change the wrapper at lines 369-374 to `hidden sm:flex` so it only renders on `sm+`. Keep its current desktop positioning (`sm:-left-20` / `sm:-right-20`) and hover behaviour.
 
-Wire it into the download buttons in `MessageBubble.tsx`:
-- Video download button (line ~597): replace the `<a href download>` with a `<button>` whose `onClick` calls `downloadFile(msg.file_url, msg.file_name || 'video.mp4')`. Keep `e.stopPropagation()`.
-- Image download button (line ~536-ish, same pattern): same swap so images download instead of opening in a new tab.
+2. **Replace the long-press handler** (lines 172-185) — instead of just opening the reaction picker, set a new `actionSheetOpen` state to `true`.
 
-Per the project's known stack-overflow note about user-gesture provenance, the `<a>` element is created and clicked synchronously inside the click handler before `await`, so the gesture is preserved.
+3. **Add a mobile action Sheet** (using the existing `@/components/ui/sheet` — `side="bottom"`):
+   - Header row: 6 quick-reaction emojis (❤️ 😂 😮 😢 👍 🙏) that call `onToggleReaction` and close the sheet.
+   - Actions list:
+     - Reply (always)
+     - Edit (if `canEdit`)
+     - Unsend (if `isMine`) — destructive
+     - Delete for me — destructive
+   - Each action calls the existing handler (`onReply`, `setIsEditing`, `onUnsend`, `onDeleteForMe`) and closes the sheet.
 
-### 3. No DB / bucket changes needed
+4. **Remove now-unused `pickerOpen` mobile path** — the `ReactionPicker` popover stays for desktop hover only; long-press no longer opens it (the action sheet replaces it).
 
-The `message_type` enum already includes `video`, and `message-attachments` already allows `video/mp4`, `video/webm`, `video/quicktime`. Existing messages already sent with `message_type='file'` won't retroactively become videos, but new sends will work correctly.
+5. **Keep the existing `onContextMenu` prevent-default** so long-press doesn't trigger the browser's native context menu on Android.
 
-## Files touched
+## Files
 
-- `src/components/chat/ChatView.tsx` — fix message type detection in `uploadPendingFiles`.
-- `src/lib/download-utils.ts` — new helper.
-- `src/components/chat/MessageBubble.tsx` — use `downloadFile` for video and image download buttons.
+- `src/components/chat/MessageBubble.tsx` — only file touched.
 
 ## Out of scope
 
-- Backfilling old `'file'` messages that were actually videos (would need a migration scanning `file_name` extensions; ask if you want this).
-- Video thumbnails in the staged-files preview strip (current strip only previews images).
+- Desktop UX is unchanged.
+- Image/video download buttons (also using `sm:group-hover`) are *outside* the bubble corners and don't overlap content; leaving them as-is.
