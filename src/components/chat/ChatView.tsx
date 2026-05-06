@@ -87,7 +87,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   const typingChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
-  const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number } | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number; index?: number; total?: number } | null>(null);
   const [recording, setRecording] = useState(false);
 
   const { reactionsByMessage, toggle: toggleReaction, trackMessageIds } =
@@ -450,27 +450,39 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0 || !user) return;
 
-    let uploadFile = file;
-    if (file.type.startsWith('image/')) {
-      uploadFile = await compressImage(file);
-    }
+    const files = Array.from(fileList).slice(0, 10);
+    const total = files.length;
 
-    const path = `${user.id}/${Date.now()}-${uploadFile.name}`;
-    setUploadProgress({ name: file.name, percent: 0 });
     try {
-      const { publicUrl } = await uploadWithProgress(
-        'message-attachments',
-        path,
-        uploadFile,
-        (p) => setUploadProgress({ name: file.name, percent: p.percent })
-      );
-      const isImage = file.type.startsWith('image/');
-      await sendMessage(file.name, isImage ? 'image' : 'file', publicUrl, file.name);
-    } catch (err: any) {
-      toast({ title: 'Upload failed', description: err?.message || 'Unknown error', variant: 'destructive' });
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        let uploadFile = file;
+        if (file.type.startsWith('image/')) {
+          try {
+            uploadFile = await compressImage(file);
+          } catch {
+            uploadFile = file;
+          }
+        }
+
+        const path = `${user.id}/${Date.now()}-${i}-${uploadFile.name}`;
+        setUploadProgress({ name: file.name, percent: 0, index: i + 1, total });
+        try {
+          const { publicUrl } = await uploadWithProgress(
+            'message-attachments',
+            path,
+            uploadFile,
+            (p) => setUploadProgress({ name: file.name, percent: p.percent, index: i + 1, total })
+          );
+          const isImage = file.type.startsWith('image/');
+          await sendMessage(file.name, isImage ? 'image' : 'file', publicUrl, file.name);
+        } catch (err: any) {
+          toast({ title: `Upload failed: ${file.name}`, description: err?.message || 'Unknown error', variant: 'destructive' });
+        }
+      }
     } finally {
       setUploadProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -912,7 +924,11 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       {uploadProgress && (
         <div className="border-t border-border bg-secondary/20 px-3 sm:px-4 py-2 min-w-0">
           <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground min-w-0">
-            <span className="truncate min-w-0 flex-1">Uploading {uploadProgress.name}</span>
+            <span className="truncate min-w-0 flex-1">
+              {uploadProgress.total && uploadProgress.total > 1
+                ? `Uploading ${uploadProgress.index}/${uploadProgress.total} — ${uploadProgress.name}`
+                : `Uploading ${uploadProgress.name}`}
+            </span>
             <span className="shrink-0">{uploadProgress.percent}%</span>
           </div>
           <Progress value={uploadProgress.percent} className="h-1.5" />
@@ -966,7 +982,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-              <input ref={fileInputRef} type="file" onChange={handleFileUpload} className="hidden" />
+              <input ref={fileInputRef} type="file" multiple onChange={handleFileUpload} className="hidden" />
               <input ref={viewOnceInputRef} type="file" accept="image/*" onChange={handleViewOnceUpload} className="hidden" />
               <Input
                 ref={inputRef}
