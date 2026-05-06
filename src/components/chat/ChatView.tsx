@@ -89,6 +89,16 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   const [uploadProgress, setUploadProgress] = useState<{ name: string; percent: number; index?: number; total?: number } | null>(null);
   const [recording, setRecording] = useState(false);
+  // Files staged for sending — shown as thumbnails above the input.
+  const [pendingFiles, setPendingFiles] = useState<{ id: string; file: File; previewUrl?: string }[]>([]);
+
+  // Revoke object URLs on cleanup to avoid leaks.
+  useEffect(() => {
+    return () => {
+      pendingFiles.forEach((p) => p.previewUrl && URL.revokeObjectURL(p.previewUrl));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const { reactionsByMessage, toggle: toggleReaction, trackMessageIds } =
     useMessageReactions(conversationId);
@@ -453,12 +463,37 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0 || !user) return;
 
-    const files = Array.from(fileList).slice(0, 10);
-    const total = files.length;
+    const incoming = Array.from(fileList);
+    setPendingFiles((prev) => {
+      const remaining = Math.max(0, 10 - prev.length);
+      const toAdd = incoming.slice(0, remaining).map((file) => ({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file,
+        previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      }));
+      if (incoming.length > remaining) {
+        toast({ title: `Only 10 files at a time`, description: `${incoming.length - remaining} file(s) skipped.` });
+      }
+      return [...prev, ...toAdd];
+    });
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
+  const removePendingFile = (id: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((p) => p.id !== id);
+    });
+  };
+
+  const uploadPendingFiles = async () => {
+    if (!user || pendingFiles.length === 0) return;
+    const items = pendingFiles;
+    const total = items.length;
     try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+      for (let i = 0; i < items.length; i++) {
+        const { file } = items[i];
         let uploadFile = file;
         if (file.type.startsWith('image/')) {
           try {
@@ -467,7 +502,6 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             uploadFile = file;
           }
         }
-
         const path = `${user.id}/${Date.now()}-${i}-${uploadFile.name}`;
         setUploadProgress({ name: file.name, percent: 0, index: i + 1, total });
         try {
@@ -485,7 +519,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       }
     } finally {
       setUploadProgress(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      // Clear staged files and revoke previews.
+      items.forEach((it) => it.previewUrl && URL.revokeObjectURL(it.previewUrl));
+      setPendingFiles([]);
     }
   };
 
@@ -945,6 +981,34 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           visible={showMentions}
         />
 
+        {pendingFiles.length > 0 && (
+          <div className="mb-2 flex gap-2 overflow-x-auto scrollbar-thin pb-1">
+            {pendingFiles.map((p) => (
+              <div
+                key={p.id}
+                className="relative shrink-0 h-16 w-16 rounded-md overflow-hidden border border-border bg-secondary group"
+              >
+                {p.previewUrl ? (
+                  <img src={p.previewUrl} alt={p.file.name} className="h-full w-full object-cover" />
+                ) : (
+                  <div className="h-full w-full flex flex-col items-center justify-center px-1 text-[9px] text-muted-foreground text-center break-all">
+                    <Paperclip className="h-4 w-4 mb-0.5" />
+                    <span className="line-clamp-2">{p.file.name}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removePendingFile(p.id)}
+                  className="absolute top-0.5 right-0.5 h-5 w-5 rounded-full bg-background/80 hover:bg-background flex items-center justify-center shadow"
+                  aria-label={`Remove ${p.file.name}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="flex gap-1 mb-2 overflow-x-auto scrollbar-thin">
           {quickEmojis.map((emoji) => (
             <button
@@ -992,16 +1056,20 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    sendMessage(newMessage);
+                    if (newMessage.trim()) sendMessage(newMessage);
+                    if (pendingFiles.length > 0) uploadPendingFiles();
                   }
                 }}
                 className="bg-secondary/50 border-0 min-w-0 flex-1 text-base sm:text-sm"
               />
-              {newMessage.trim() ? (
+              {newMessage.trim() || pendingFiles.length > 0 ? (
                 <Button
                   size="icon"
                   className="h-9 w-9 shrink-0 rounded-full"
-                  onClick={() => sendMessage(newMessage)}
+                  onClick={async () => {
+                    if (newMessage.trim()) await sendMessage(newMessage);
+                    if (pendingFiles.length > 0) await uploadPendingFiles();
+                  }}
                 >
                   <Send className="h-4 w-4" />
                 </Button>
