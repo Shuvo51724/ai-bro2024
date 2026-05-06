@@ -606,39 +606,19 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     return () => clearInterval(id);
   }, []);
 
-  // Self-healing presence refetch: every 30s pull is_online/last_seen for the
-  // other participants so the header recovers if a postgres_changes UPDATE was
-  // missed (RLS reconnects, dropped sockets, background tabs, etc.).
+  // Live online overlay from the shared Presence channel.
+  const onlineSnap = useOnlineUsers(user?.id ?? null);
   useEffect(() => {
-    if (!user) return;
-    let cancelled = false;
-    const refetch = async () => {
-      const otherIds = participantsRef.current
-        .map((p) => p.user_id)
-        .filter((id) => id !== user.id);
-      if (!otherIds.length) return;
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('user_id, is_online, last_seen')
-        .in('user_id', otherIds);
-      if (cancelled || error || !data) return;
-      const byId = new Map(data.map((r) => [r.user_id, r]));
-      setParticipants((prev) =>
-        prev.map((p) => {
-          const r = byId.get(p.user_id);
-          return r ? { ...p, is_online: r.is_online, last_seen: r.last_seen } : p;
-        }),
-      );
-      setOtherUser((prev) => {
-        if (!prev) return prev;
-        const r = byId.get(prev.user_id);
-        return r ? ({ ...prev, is_online: r.is_online, last_seen: r.last_seen } as typeof prev) : prev;
-      });
-    };
-    void refetch();
-    const id = setInterval(refetch, 30 * 1000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [conversationId, user]);
+    if (!onlineSnap.size && participantsRef.current.length === 0) return;
+    setParticipants((prev) =>
+      prev.map((p) =>
+        p.user_id === user?.id ? p : { ...p, is_online: onlineSnap.has(p.user_id) || p.is_online },
+      ),
+    );
+    setOtherUser((prev) =>
+      prev ? ({ ...prev, is_online: onlineSnap.has(prev.user_id) || prev.is_online } as typeof prev) : prev,
+    );
+  }, [onlineSnap, user?.id]);
 
   // Any other participant currently online → drives WhatsApp-style double-check.
   // Treat a recent (< 90s) last_seen as online too — accounts for the heartbeat
