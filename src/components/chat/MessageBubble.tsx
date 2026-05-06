@@ -4,6 +4,7 @@ import { safeFormat } from '@/lib/date-utils';
 import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile, Eye, EyeOff, Loader2, Pencil, X } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
 import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
 import ImageLightbox from './ImageLightbox';
@@ -145,6 +146,7 @@ const MessageBubble = ({
   const [videoErrored, setVideoErrored] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [actionSheetOpen, setActionSheetOpen] = useState(false);
   const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFired = useRef(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -174,7 +176,7 @@ const MessageBubble = ({
     if (longPressTimer.current) clearTimeout(longPressTimer.current);
     longPressTimer.current = setTimeout(() => {
       longPressFired.current = true;
-      setPickerOpen(true);
+      setActionSheetOpen(true);
     }, 500);
   };
   const cancelLongPress = () => {
@@ -367,10 +369,10 @@ const MessageBubble = ({
       <div className="relative max-w-[85%] sm:max-w-[70%] min-w-0 w-fit">
         {/* Context menu — mobile: inside corner, sm+: outside the bubble */}
         <div className={cn(
-          'absolute z-10 flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity',
+          'absolute z-10 hidden sm:flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity',
           isMine
-            ? 'top-1 right-1 sm:top-0 sm:right-auto sm:-left-20'
-            : 'top-1 left-1 sm:top-0 sm:left-auto sm:-right-20'
+            ? 'sm:top-0 sm:-left-20'
+            : 'sm:top-0 sm:-right-20'
         )}>
           {onToggleReaction && (
             <ReactionPicker
