@@ -359,7 +359,7 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
 
   const sendMessage = async (
     content: string,
-    type: 'text' | 'image' | 'file' | 'audio' | 'view_once_image' = 'text',
+    type: 'text' | 'image' | 'video' | 'file' | 'audio' | 'view_once_image' = 'text',
     fileUrl?: string,
     fileName?: string,
     extra?: { view_once_expires_at?: string },
