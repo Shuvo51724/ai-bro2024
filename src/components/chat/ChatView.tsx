@@ -981,6 +981,34 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
           visible={showMentions}
         />
 
+        {pendingFiles.length > 0 && (
+          <div className="mb-2 flex gap-2 overflow-x-auto scrollbar-thin pb-1">
+            {pendingFiles.map((p) => (
+              <div
+                key={p.id}
+                className="relative shrink-0 h-16 w-16 rounded-md overflow-hidden border border-border bg-secondary group"
+              >
+                {p.previewUrl ? (
+                  <img src={p.previewUrl} alt={p.file.name} className="h-full w-full object-cover" />
+                ) : (
+                  <div className="h-full w-full flex flex-col items-center justify-center px-1 text-[9px] text-muted-foreground text-center break-all">
+                    <Paperclip className="h-4 w-4 mb-0.5" />
+                    <span className="line-clamp-2">{p.file.name}</span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removePendingFile(p.id)}
+                  className="absolute top-0.5 right-0.5 h-5 w-5 rounded-full bg-background/80 hover:bg-background flex items-center justify-center shadow"
+                  aria-label={`Remove ${p.file.name}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
         <div className="flex gap-1 mb-2 overflow-x-auto scrollbar-thin">
           {quickEmojis.map((emoji) => (
             <button
@@ -1033,11 +1061,14 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                 }}
                 className="bg-secondary/50 border-0 min-w-0 flex-1 text-base sm:text-sm"
               />
-              {newMessage.trim() ? (
+              {newMessage.trim() || pendingFiles.length > 0 ? (
                 <Button
                   size="icon"
                   className="h-9 w-9 shrink-0 rounded-full"
-                  onClick={() => sendMessage(newMessage)}
+                  onClick={async () => {
+                    if (newMessage.trim()) await sendMessage(newMessage);
+                    if (pendingFiles.length > 0) await uploadPendingFiles();
+                  }}
                 >
                   <Send className="h-4 w-4" />
                 </Button>
