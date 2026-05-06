@@ -380,6 +380,35 @@ const StorageManager = () => {
         </CardContent>
       </Card>
 
+      {/* Retention rules */}
+      <Card className="bg-card border-border">
+        <CardHeader className="pb-3">
+          <CardTitle className="font-display text-base flex items-center gap-2">
+            <Trash2 className="h-4 w-4 text-primary" /> Retention Rules
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-xs text-muted-foreground mb-3">
+            Each cleanup run also purges old rows below. Rules are fixed for now.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {[
+              { label: "Page visits", rule: "Older than 30 days" },
+              { label: "User sessions", rule: "Inactive > 90 days" },
+              { label: "Read notifications", rule: "Older than 30 days" },
+              { label: "Cleanup logs", rule: "Keep last 100" },
+              { label: "Orphan story views", rule: "When story deleted" },
+              { label: "Expired stories", rule: "After 24h (existing)" },
+            ].map((r) => (
+              <div key={r.label} className="flex items-center justify-between rounded-lg bg-secondary/20 px-3 py-2">
+                <span className="text-sm text-foreground">{r.label}</span>
+                <span className="text-xs text-muted-foreground">{r.rule}</span>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Clear cache */}
       <Card className="bg-card border-border">
         <CardHeader className="pb-3">
