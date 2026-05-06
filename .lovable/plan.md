@@ -1,49 +1,39 @@
-# Fix Message Actions Overlapping Bubbles on Mobile
+# Fix: Videos fail to upload in chat
 
-## Problem
+## Why it's failing
 
-On mobile, every message bubble shows two small floating buttons (😊 reaction picker + ⋯ menu) absolutely positioned **inside the top corner of the bubble**. This causes two issues:
+The `message-attachments` Supabase Storage bucket is the bottleneck:
 
-1. **They cover the message content** — short messages like "su..." get hidden behind the buttons (visible in the screenshot).
-2. **They rely on `group-hover`** — hover doesn't exist on touch devices, so the buttons are either invisible or stuck visible (depending on focus state), making the UX broken either way.
+- **File size limit: 25 MB.** A 30-second iPhone clip is typically 40–80 MB, so the upload returns a 4xx and the user sees "Upload failed: <name>".
+- **Restricted MIME allowlist:** only `video/mp4`, `video/webm`, `video/quicktime` are allowed. Common phone formats like `video/3gpp` (Android), `video/x-matroska` (.mkv), `video/x-msvideo` (.avi), and the plain `video/mov` alias are rejected before bytes even land.
 
-On desktop (`sm+`) the buttons sit *outside* the bubble (`-left-20` / `-right-20`) which works fine — that should stay.
+There is no client-side guard, no validation, and no helpful error — the user just sees a generic toast.
 
-## Solution
+## What we'll change
 
-On mobile, **remove the in-bubble overlay entirely** and instead trigger a unified action sheet via **long-press on the bubble** (the long-press timer already exists — it currently only opens the reaction picker).
+### 1. Migration: relax the bucket limits
 
-Behaviour:
-- **Tap a bubble** → nothing changes (text selection, links, media still work).
-- **Long-press a bubble (~500ms)** → opens a bottom sheet with: a row of quick-reaction emojis on top + a list of actions (Reply, Edit if mine+text, Unsend if mine, Delete for me).
-- **Desktop hover** → keeps the existing outside-the-bubble button cluster, unchanged.
+Update the `message-attachments` bucket to:
+- **`file_size_limit`: 200 MB** (`209715200`) — comfortable for short phone videos without inviting abuse.
+- **`allowed_mime_types`:** add `video/3gpp`, `video/3gpp2`, `video/x-matroska`, `video/x-msvideo`, `video/avi`, `video/mpeg`, `video/ogg`, `video/x-m4v`, plus extra audio aliases `audio/x-m4a`, `audio/aac`. Keep all existing image / pdf / audio entries.
 
-This matches the pattern used by Messenger, WhatsApp and iMessage on mobile, and removes any visual overlap with message content.
+### 2. Client-side guard + clearer errors — `src/components/chat/ChatView.tsx`
 
-## Changes — `src/components/chat/MessageBubble.tsx`
+- Add a `MAX_VIDEO_BYTES = 200 * 1024 * 1024` constant.
+- In the file picker handler (where files get added to `pendingFiles`), reject any video over the limit up-front with a toast: "Video too large. Max 200 MB." — no wasted upload attempt.
+- In `uploadPendingFiles`, when an upload fails, surface the underlying status / message clearly (the storage API already returns "Payload too large" / "mime type not allowed" — just include it in the toast description, which we already do).
 
-1. **Hide the floating button cluster on mobile** — change the wrapper at lines 369-374 to `hidden sm:flex` so it only renders on `sm+`. Keep its current desktop positioning (`sm:-left-20` / `sm:-right-20`) and hover behaviour.
+### 3. Don't compress videos by accident
 
-2. **Replace the long-press handler** (lines 172-185) — instead of just opening the reaction picker, set a new `actionSheetOpen` state to `true`.
-
-3. **Add a mobile action Sheet** (using the existing `@/components/ui/sheet` — `side="bottom"`):
-   - Header row: 6 quick-reaction emojis (❤️ 😂 😮 😢 👍 🙏) that call `onToggleReaction` and close the sheet.
-   - Actions list:
-     - Reply (always)
-     - Edit (if `canEdit`)
-     - Unsend (if `isMine`) — destructive
-     - Delete for me — destructive
-   - Each action calls the existing handler (`onReply`, `setIsEditing`, `onUnsend`, `onDeleteForMe`) and closes the sheet.
-
-4. **Remove now-unused `pickerOpen` mobile path** — the `ReactionPicker` popover stays for desktop hover only; long-press no longer opens it (the action sheet replaces it).
-
-5. **Keep the existing `onContextMenu` prevent-default** so long-press doesn't trigger the browser's native context menu on Android.
-
-## Files
-
-- `src/components/chat/MessageBubble.tsx` — only file touched.
+Current code only runs `compressImage` for `image/*`, which is correct — no change needed, just confirming videos are sent as-is.
 
 ## Out of scope
 
-- Desktop UX is unchanged.
-- Image/video download buttons (also using `sm:group-hover`) are *outside* the bubble corners and don't overlap content; leaving them as-is.
+- No background-job / chunked-upload rewrite. Direct-to-Storage uploads via the existing XHR with progress are fine for ≤200 MB and avoid Edge Function timeouts entirely.
+- View-once uploads stay image-only (unchanged).
+- Stories already have their own 25 MB / 40-second cap (unchanged).
+
+## Files touched
+
+- `supabase/migrations/<new>.sql` — `update storage.buckets set file_size_limit = ..., allowed_mime_types = array[...] where id = 'message-attachments';`
+- `src/components/chat/ChatView.tsx` — add video size guard in the file-select handler.

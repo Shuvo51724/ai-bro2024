@@ -463,7 +463,21 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0 || !user) return;
 
-    const incoming = Array.from(fileList);
+    const MAX_VIDEO_BYTES = 200 * 1024 * 1024; // 200 MB — keep in sync with bucket file_size_limit
+    const all = Array.from(fileList);
+    const oversize = all.filter((f) => f.type.startsWith('video/') && f.size > MAX_VIDEO_BYTES);
+    if (oversize.length > 0) {
+      toast({
+        title: `Video too large`,
+        description: `${oversize.length === 1 ? oversize[0].name : `${oversize.length} videos`} exceed${oversize.length === 1 ? 's' : ''} the 200 MB limit.`,
+        variant: 'destructive',
+      });
+    }
+    const incoming = all.filter((f) => !(f.type.startsWith('video/') && f.size > MAX_VIDEO_BYTES));
+    if (incoming.length === 0) {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     setPendingFiles((prev) => {
       const remaining = Math.max(0, 10 - prev.length);
       const toAdd = incoming.slice(0, remaining).map((file) => ({
