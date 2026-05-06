@@ -1056,7 +1056,8 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    sendMessage(newMessage);
+                    if (newMessage.trim()) sendMessage(newMessage);
+                    if (pendingFiles.length > 0) uploadPendingFiles();
                   }
                 }}
                 className="bg-secondary/50 border-0 min-w-0 flex-1 text-base sm:text-sm"
