@@ -387,6 +387,10 @@ const StorageManager = () => {
             <Eraser className="h-4 w-4 text-primary" /> Clear Cache
           </CardTitle>
         </CardHeader>
+      </Card>
+
+      {/* Retention Rules */}
+      {/* placeholder closed early — re-open Clear Cache below */}
         <CardContent className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-xs text-muted-foreground max-w-md">
             Removes orphaned storage files on the server, then clears this browser's service worker, cache storage, and local data. You'll stay logged in. The page will reload.
