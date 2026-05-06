@@ -463,12 +463,37 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0 || !user) return;
 
-    const files = Array.from(fileList).slice(0, 10);
-    const total = files.length;
+    const incoming = Array.from(fileList);
+    setPendingFiles((prev) => {
+      const remaining = Math.max(0, 10 - prev.length);
+      const toAdd = incoming.slice(0, remaining).map((file) => ({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file,
+        previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      }));
+      if (incoming.length > remaining) {
+        toast({ title: `Only 10 files at a time`, description: `${incoming.length - remaining} file(s) skipped.` });
+      }
+      return [...prev, ...toAdd];
+    });
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
 
+  const removePendingFile = (id: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((p) => p.id === id);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((p) => p.id !== id);
+    });
+  };
+
+  const uploadPendingFiles = async () => {
+    if (!user || pendingFiles.length === 0) return;
+    const items = pendingFiles;
+    const total = items.length;
     try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
+      for (let i = 0; i < items.length; i++) {
+        const { file } = items[i];
         let uploadFile = file;
         if (file.type.startsWith('image/')) {
           try {
@@ -477,7 +502,6 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
             uploadFile = file;
           }
         }
-
         const path = `${user.id}/${Date.now()}-${i}-${uploadFile.name}`;
         setUploadProgress({ name: file.name, percent: 0, index: i + 1, total });
         try {
@@ -495,7 +519,9 @@ const ChatView = ({ conversationId, onBack }: ChatViewProps) => {
       }
     } finally {
       setUploadProgress(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      // Clear staged files and revoke previews.
+      items.forEach((it) => it.previewUrl && URL.revokeObjectURL(it.previewUrl));
+      setPendingFiles([]);
     }
   };
 
