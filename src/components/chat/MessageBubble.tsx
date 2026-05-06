@@ -757,6 +757,61 @@ const MessageBubble = ({
           </div>
         )}
       </div>
+
+      {/* Mobile action sheet — opens on long-press */}
+      <Sheet open={actionSheetOpen} onOpenChange={setActionSheetOpen}>
+        <SheetContent side="bottom" className="sm:hidden rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)]">
+          {onToggleReaction && (
+            <div className="flex items-center justify-around px-3 pt-4 pb-3 border-b border-border">
+              {['❤️', '😂', '😮', '😢', '👍', '🙏'].map((e) => (
+                <button
+                  key={e}
+                  type="button"
+                  className="text-2xl h-11 w-11 rounded-full hover:bg-accent active:scale-95 transition-transform flex items-center justify-center"
+                  onClick={() => { onToggleReaction(e); setActionSheetOpen(false); }}
+                  aria-label={`React with ${e}`}
+                >
+                  {e}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex flex-col py-1">
+            <button
+              type="button"
+              className="flex items-center gap-3 px-5 py-3.5 text-sm hover:bg-accent text-left"
+              onClick={() => { onReply(msg); setActionSheetOpen(false); }}
+            >
+              <Reply className="h-4 w-4" /> Reply
+            </button>
+            {canEdit && (
+              <button
+                type="button"
+                className="flex items-center gap-3 px-5 py-3.5 text-sm hover:bg-accent text-left"
+                onClick={() => { setEditText(msg.content || ''); setIsEditing(true); setActionSheetOpen(false); }}
+              >
+                <Pencil className="h-4 w-4" /> Edit
+              </button>
+            )}
+            {isMine && (
+              <button
+                type="button"
+                className="flex items-center gap-3 px-5 py-3.5 text-sm hover:bg-accent text-left text-destructive"
+                onClick={() => { onUnsend(msg.id); setActionSheetOpen(false); }}
+              >
+                <Ban className="h-4 w-4" /> Unsend
+              </button>
+            )}
+            <button
+              type="button"
+              className="flex items-center gap-3 px-5 py-3.5 text-sm hover:bg-accent text-left text-destructive"
+              onClick={() => { onDeleteForMe(msg.id); setActionSheetOpen(false); }}
+            >
+              <Trash2 className="h-4 w-4" /> Delete for me
+            </button>
+          </div>
+        </SheetContent>
+      </Sheet>
     </Wrapper>
   );
 };
