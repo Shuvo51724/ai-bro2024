@@ -12,7 +12,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
 import { downloadFile } from '@/lib/download-utils';
-import { memo, useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect, useCallback } from 'react';
 import ReactionPicker from './ReactionPicker';
 import MessageReactions from './MessageReactions';
 import type { AggregatedReaction } from '@/hooks/useMessageReactions';
@@ -151,6 +151,25 @@ const MessageBubble = ({
   const longPressFired = useRef(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState(msg.content || '');
+
+  // Swipe-to-reply (touch only)
+  const swipeWrapRef = useRef<HTMLDivElement | null>(null);
+  const swipeStart = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const swipeRaf = useRef<number | null>(null);
+  const lastDragX = useRef(0);
+  const [showSwipeHint, setShowSwipeHint] = useState(false);
+  const SWIPE_TRIGGER = 64;
+
+  const resetSwipe = useCallback((animated: boolean) => {
+    const el = swipeWrapRef.current;
+    if (el) {
+      el.style.transition = animated ? 'transform 180ms ease-out' : '';
+      el.style.transform = '';
+    }
+    lastDragX.current = 0;
+    setShowSwipeHint(false);
+    swipeStart.current = null;
+  }, []);
 
   const { toast } = useToast();
 
