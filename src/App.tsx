@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { NotificationPrefsProvider } from "@/hooks/useNotificationPreferences";
 import { TelemetryProvider } from "@/contexts/TelemetryContext";
+import { FeatureFlagsProvider, useFeatureFlags } from "@/hooks/useFeatureFlags";
 import { usePageTracking } from "@/hooks/usePageTracking";
 import ConsentBanner from "@/components/telemetry/ConsentBanner";
 import Index from "./pages/Index";
