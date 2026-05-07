@@ -461,8 +461,10 @@ const MessageBubble = ({
         </div>
 
         <div
+          ref={swipeWrapRef}
+          style={{ touchAction: 'pan-y' }}
           className={cn(
-            'rounded-2xl text-[15px] sm:text-sm leading-relaxed min-w-0',
+            'rounded-2xl text-[15px] sm:text-sm leading-relaxed min-w-0 will-change-transform',
             isMediaOnly
               ? 'p-1 bg-card shadow-sm'
               : 'px-3.5 sm:px-4 py-2.5',
@@ -471,14 +473,57 @@ const MessageBubble = ({
               : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md')
           )}
           onPointerDown={(e) => {
-            // Only long-press on touch (avoid interfering with mouse selection / clicks).
-            if (e.pointerType === 'touch' && onToggleReaction) startLongPress();
+            if (e.pointerType !== 'touch') return;
+            if (onToggleReaction) startLongPress();
+            if (msg.is_deleted || isEditing) return;
+            swipeStart.current = { x: e.clientX, y: e.clientY, active: true };
           }}
-          onPointerUp={cancelLongPress}
-          onPointerLeave={cancelLongPress}
           onPointerMove={(e) => {
+            if (e.pointerType !== 'touch') return;
             if (longPressTimer.current && (Math.abs(e.movementX) > 4 || Math.abs(e.movementY) > 4)) cancelLongPress();
+            const s = swipeStart.current;
+            if (!s || !s.active) return;
+            const dx = e.clientX - s.x;
+            const dy = e.clientY - s.y;
+            if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+              // user is scrolling — abandon swipe
+              s.active = false;
+              resetSwipe(true);
+              return;
+            }
+            if (dx <= 0) {
+              if (lastDragX.current !== 0) {
+                lastDragX.current = 0;
+                if (swipeWrapRef.current) swipeWrapRef.current.style.transform = '';
+                setShowSwipeHint(false);
+              }
+              return;
+            }
+            const clamped = Math.min(dx, 100);
+            lastDragX.current = clamped;
+            if (swipeRaf.current == null) {
+              swipeRaf.current = requestAnimationFrame(() => {
+                swipeRaf.current = null;
+                if (swipeWrapRef.current) {
+                  swipeWrapRef.current.style.transition = '';
+                  swipeWrapRef.current.style.transform = `translateX(${lastDragX.current}px)`;
+                }
+              });
+            }
+            const shouldShow = clamped > 24;
+            if (shouldShow !== showSwipeHint) setShowSwipeHint(shouldShow);
           }}
+          onPointerUp={(e) => {
+            cancelLongPress();
+            if (e.pointerType !== 'touch') return;
+            const s = swipeStart.current;
+            if (s && s.active && lastDragX.current >= SWIPE_TRIGGER) {
+              onReply(msg);
+            }
+            resetSwipe(true);
+          }}
+          onPointerCancel={() => { cancelLongPress(); resetSwipe(true); }}
+          onPointerLeave={() => { cancelLongPress(); }}
           onContextMenu={(e) => {
             if (longPressFired.current) e.preventDefault();
           }}
