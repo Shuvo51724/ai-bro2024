@@ -91,7 +91,8 @@ const App = () => (
       <AuthProvider>
         <TelemetryProvider>
           <NotificationPrefsProvider>
-            <TooltipProvider>
+            <FeatureFlagsProvider>
+              <TooltipProvider>
               <Toaster />
               <Sonner />
               <BrowserRouter>
@@ -114,7 +115,8 @@ const App = () => (
                 </Suspense>
                 <ConsentBanner />
               </BrowserRouter>
-            </TooltipProvider>
+              </TooltipProvider>
+            </FeatureFlagsProvider>
           </NotificationPrefsProvider>
         </TelemetryProvider>
       </AuthProvider>
