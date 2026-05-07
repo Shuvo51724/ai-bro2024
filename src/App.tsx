@@ -33,11 +33,13 @@ const Feed = lazy(() => import("./pages/Feed"));
  */
 const FeedPreloader = () => {
   const location = useLocation();
+  const { feedEnabled } = useFeatureFlags();
   useEffect(() => {
+    if (!feedEnabled) return;
     if (location.pathname !== "/") return;
     const id = window.setTimeout(() => { void import("./pages/Feed"); }, 1500);
     return () => window.clearTimeout(id);
-  }, [location.pathname]);
+  }, [location.pathname, feedEnabled]);
   return null;
 };
 
