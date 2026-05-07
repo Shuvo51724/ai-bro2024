@@ -51,6 +51,13 @@ const RouteFallback = () => (
   </div>
 );
 
+const FeedRoute = () => {
+  const { feedEnabled, isLoading } = useFeatureFlags();
+  if (isLoading) return <RouteFallback />;
+  if (!feedEnabled) return <Navigate to="/" replace />;
+  return <Feed />;
+};
+
 const PageTracker = () => { usePageTracking(); return null; };
 
 const AdminRoute = () => {
@@ -92,7 +99,7 @@ const App = () => (
                 <Suspense fallback={<RouteFallback />}>
                   <Routes>
                     <Route path="/" element={<Index />} />
-                    <Route path="/feed" element={<Feed />} />
+                    <Route path="/feed" element={<FeedRoute />} />
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
                     <Route path="/forgot-password" element={<ForgotPassword />} />
