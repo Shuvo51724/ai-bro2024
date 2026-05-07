@@ -1,32 +1,58 @@
 ## Goal
 
-On mobile, the message actions (Reply, Unsend, Delete, emoji reactions) currently only appear via a bottom action sheet after long-press, and on small screens the layout feels cramped and not Messenger/WhatsApp-like. Make these actions clean, responsive, and familiar on mobile.
+Add an admin-controlled feature toggle for the **Feed** section. When admin disables Feed, the entire feed feature is hidden everywhere (nav tabs, routes, preloader) so the web app loads less code and stays lightweight. Nothing else changes.
 
-## Changes (frontend only — `src/components/chat/MessageBubble.tsx`)
+## Database
 
-### 1. Mobile reaction row — Messenger-style
-- Replace the equally-spaced emoji row in the bottom sheet with a horizontally scrollable, properly sized emoji bar so 6 emojis never overflow on narrow phones (320px width).
-- Use `flex gap-1 overflow-x-auto px-3 no-scrollbar`, each emoji button `h-12 w-12 shrink-0`.
-- Add a soft pill background and a subtle "+" button at the end (visual only, opens the same picker — keeps WhatsApp feel).
+New table `public.app_settings` (singleton row, key/value-style flags):
 
-### 2. Mobile action list — WhatsApp-style
-- Convert the stacked text buttons into a clean grouped list with:
-  - Larger tap targets (`min-h-14`, `text-base`).
-  - Icons in a circular tinted background (matches WhatsApp action sheet).
-  - Destructive items (Unsend, Delete) styled with destructive color and visually separated by a divider above them.
-- Add a small grab-handle bar at the top of the sheet (the typical iOS/Android bottom-sheet affordance).
-- Ensure safe-area padding on the bottom (already present) and constrain `max-h-[80vh]` with internal scrolling so it never gets cut off on short screens.
+```
+key text PRIMARY KEY
+value boolean NOT NULL
+updated_at timestamptz default now()
+updated_by uuid
+```
 
-### 3. Trigger affordance on mobile
-- Keep long-press to open the sheet, but also show a tiny ⋯ button on the bubble on mobile (currently `hidden sm:flex` — change to always visible, smaller on mobile) so users discover the actions without needing to know about long-press. Position it inline at the bubble's outer top corner, sized `h-6 w-6`, semi-transparent.
+Seed row: `('feed_enabled', true)`.
 
-### 4. Layout polish
-- Bubble max-width on mobile stays `max-w-[85%]` but ensure the action button doesn't push it off-screen — use absolute positioning so it overlays without affecting bubble width.
-- Verify nothing in the action sheet overflows at 320px width (smallest supported).
+RLS:
+- SELECT: any authenticated user (so the client can read the flag).
+- UPDATE: admin only (`has_role(auth.uid(), 'admin')`).
+- No INSERT/DELETE policies (singleton, seeded by migration).
+
+## Frontend
+
+### 1. New hook `src/hooks/useFeatureFlags.ts`
+- Fetches `app_settings` once on app load.
+- Subscribes to realtime changes so toggling in admin propagates instantly without reload.
+- Exposes `{ feedEnabled, isLoading }`.
+
+### 2. App-level integration (`src/App.tsx`)
+- Wrap with a small `FeatureFlagsProvider` (context) so the value is shared.
+- When `feedEnabled === false`:
+  - Do **not** render the `<Route path="/feed">` (or render a redirect to `/`).
+  - Do **not** mount `<FeedPreloader />` — this avoids the background `import("./pages/Feed")` chunk fetch, achieving "kom load".
+- The Feed page is already `lazy()`-imported, so when the flag is off the chunk is never requested.
+
+### 3. Bottom nav (`src/components/layout/AppShell.tsx`)
+- Filter out the Feed tab when `feedEnabled === false`.
+
+### 4. Admin dashboard (`src/pages/Admin.tsx`)
+- Add a new tab **"Features"** with a toggle card:
+  - Label: "Feed (Posts & Stories Wall)"
+  - Description: "Disable to hide the Feed tab and unload its code from the app."
+  - `Switch` bound to `feed_enabled`.
+  - On change → update `app_settings` row; show toast.
+- No other admin tabs change.
+
+## What stays untouched
+- Stories bar, chat, notifications, auth — none of these are touched.
+- All existing feed code/files remain in place; they are simply not loaded when the flag is off.
+
+## Verification
+- Toggle off in admin → Feed tab disappears from bottom nav, `/feed` redirects, no `Feed-*.js` chunk in network tab on next reload.
+- Toggle on → Feed tab returns instantly via realtime.
 
 ### Out of scope
-- No changes to message data model, RLS, hooks, or desktop behavior.
-- No changes to `ReactionPicker` (desktop popover stays as-is).
-
-### Verification
-- View at 320, 375, 414 widths in preview; long-press a message; confirm the sheet renders cleanly, all emojis are reachable, and Reply/Unsend/Delete are easy to tap.
+- No removal of feed data or files.
+- No per-user feature toggles.

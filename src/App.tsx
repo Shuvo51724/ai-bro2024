@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { NotificationPrefsProvider } from "@/hooks/useNotificationPreferences";
 import { TelemetryProvider } from "@/contexts/TelemetryContext";
+import { FeatureFlagsProvider, useFeatureFlags } from "@/hooks/useFeatureFlags";
 import { usePageTracking } from "@/hooks/usePageTracking";
 import ConsentBanner from "@/components/telemetry/ConsentBanner";
 import Index from "./pages/Index";
@@ -32,11 +33,13 @@ const Feed = lazy(() => import("./pages/Feed"));
  */
 const FeedPreloader = () => {
   const location = useLocation();
+  const { feedEnabled } = useFeatureFlags();
   useEffect(() => {
+    if (!feedEnabled) return;
     if (location.pathname !== "/") return;
     const id = window.setTimeout(() => { void import("./pages/Feed"); }, 1500);
     return () => window.clearTimeout(id);
-  }, [location.pathname]);
+  }, [location.pathname, feedEnabled]);
   return null;
 };
 
@@ -47,6 +50,13 @@ const RouteFallback = () => (
     <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
   </div>
 );
+
+const FeedRoute = () => {
+  const { feedEnabled, isLoading } = useFeatureFlags();
+  if (isLoading) return <RouteFallback />;
+  if (!feedEnabled) return <Navigate to="/" replace />;
+  return <Feed />;
+};
 
 const PageTracker = () => { usePageTracking(); return null; };
 
@@ -81,7 +91,8 @@ const App = () => (
       <AuthProvider>
         <TelemetryProvider>
           <NotificationPrefsProvider>
-            <TooltipProvider>
+            <FeatureFlagsProvider>
+              <TooltipProvider>
               <Toaster />
               <Sonner />
               <BrowserRouter>
@@ -89,7 +100,7 @@ const App = () => (
                 <Suspense fallback={<RouteFallback />}>
                   <Routes>
                     <Route path="/" element={<Index />} />
-                    <Route path="/feed" element={<Feed />} />
+                    <Route path="/feed" element={<FeedRoute />} />
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
                     <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -104,7 +115,8 @@ const App = () => (
                 </Suspense>
                 <ConsentBanner />
               </BrowserRouter>
-            </TooltipProvider>
+              </TooltipProvider>
+            </FeatureFlagsProvider>
           </NotificationPrefsProvider>
         </TelemetryProvider>
       </AuthProvider>

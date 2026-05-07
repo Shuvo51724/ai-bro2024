@@ -20,6 +20,7 @@ import StorageManager from '@/components/admin/StorageManager';
 import AdminPasswordGate from '@/components/admin/AdminPasswordGate';
 import AnalyticsPanel from '@/components/admin/AnalyticsPanel';
 import SystemHealthPanel from '@/components/admin/SystemHealthPanel';
+import FeatureFlagsPanel from '@/components/admin/FeatureFlagsPanel';
 
 type Profile = Tables<'profiles'>;
 
@@ -157,6 +158,7 @@ const Admin = () => {
             <TabsTrigger value="storage">Storage</TabsTrigger>
             <TabsTrigger value="analytics">Analytics</TabsTrigger>
             <TabsTrigger value="health">System Health</TabsTrigger>
+            <TabsTrigger value="features">Features</TabsTrigger>
           </TabsList>
 
           <TabsContent value="users" className="space-y-6 mt-4">
@@ -254,6 +256,10 @@ const Admin = () => {
 
           <TabsContent value="health" className="mt-4">
             <SystemHealthPanel />
+          </TabsContent>
+
+          <TabsContent value="features" className="mt-4">
+            <FeatureFlagsPanel />
           </TabsContent>
         </Tabs>
       </div>
