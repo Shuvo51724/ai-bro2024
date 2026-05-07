@@ -386,6 +386,29 @@ const MessageBubble = ({
       )}
 
       <div className="relative max-w-[85%] sm:max-w-[70%] min-w-0 w-fit">
+        {/* Swipe-to-reply hint (mobile, behind bubble) */}
+        <div
+          aria-hidden
+          className={cn(
+            'sm:hidden pointer-events-none absolute top-1/2 -translate-y-1/2 -left-10 h-8 w-8 rounded-full bg-primary/15 text-primary flex items-center justify-center transition-opacity',
+            showSwipeHint ? 'opacity-100' : 'opacity-0'
+          )}
+        >
+          <Reply className="h-4 w-4" />
+        </div>
+
+        {/* Mobile 3-dot — always visible */}
+        <button
+          type="button"
+          onClick={() => setActionSheetOpen(true)}
+          className={cn(
+            'sm:hidden absolute z-10 h-6 w-6 rounded-full bg-card/80 backdrop-blur border border-border shadow-sm flex items-center justify-center text-muted-foreground active:scale-90 transition-transform',
+            isMine ? '-top-1 -left-1' : '-top-1 -right-1'
+          )}
+          aria-label="Message actions"
+        >
+          <span className="text-[11px] leading-none">⋯</span>
+        </button>
         {/* Context menu — mobile: inside corner, sm+: outside the bubble */}
         <div className={cn(
           'absolute z-10 hidden sm:flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity',
