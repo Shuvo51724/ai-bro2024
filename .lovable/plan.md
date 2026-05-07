@@ -1,58 +1,37 @@
 ## Goal
 
-Add an admin-controlled feature toggle for the **Feed** section. When admin disables Feed, the entire feed feature is hidden everywhere (nav tabs, routes, preloader) so the web app loads less code and stays lightweight. Nothing else changes.
+Make the per-message action affordances on mobile feel like WhatsApp / Messenger: a quick **swipe-right to reply** gesture plus an always-visible compact **3-dot button** for the rest (Unsend, Delete, Edit, Reactions). Keep desktop behavior unchanged. Frontend-only, perf-conscious.
 
-## Database
+## Changes — `src/components/chat/MessageBubble.tsx`
 
-New table `public.app_settings` (singleton row, key/value-style flags):
+### 1. Swipe-right to reply (touch only)
+- Use the existing `onPointerDown/Move/Up` handlers; add lightweight horizontal-drag tracking when `pointerType === 'touch'`.
+- Track `dragX` in a ref (not state) and apply `transform: translateX(...)` directly to the bubble wrapper via `requestAnimationFrame` to avoid React re-renders during drag (perf).
+- Show a faint reply icon that fades/scales in behind the bubble as the user drags past ~24px.
+- Threshold: release past **64px** → fire `onReply(msg)` and snap back. Below threshold → snap back with CSS transition.
+- Vertical movement >10px cancels the gesture (so scrolling still works).
+- Disable swipe when `isEditing` is true or message is deleted.
 
-```
-key text PRIMARY KEY
-value boolean NOT NULL
-updated_at timestamptz default now()
-updated_by uuid
-```
+### 2. Always-visible 3-dot button on mobile
+- Currently the action cluster is `hidden sm:flex`. Add a separate compact mobile-only ⋯ button positioned at the bubble's top-outer corner (`absolute -top-1`, `-right-1` for received / `-left-1` for sent), `h-6 w-6`, semi-transparent card bg.
+- Tapping it opens the existing bottom action sheet (`actionSheetOpen = true`) — reuses all current options including the emoji row.
+- Remove long-press as the *only* discovery path: keep long-press as a bonus, but the visible dot ensures discoverability.
 
-Seed row: `('feed_enabled', true)`.
+### 3. Performance optimizations
+- Drag state via `useRef` + direct DOM `style.transform`; only set React state on gesture start/end to flip the swipe-icon visibility.
+- Add `touch-action: pan-y` on the bubble wrapper so vertical scroll stays native and only horizontal is intercepted.
+- Skip all swipe handlers entirely on non-touch devices (early return on `pointerType !== 'touch'`).
+- No new dependencies (no framer-motion gesture, no react-use-gesture) — keeps bundle size unchanged.
 
-RLS:
-- SELECT: any authenticated user (so the client can read the flag).
-- UPDATE: admin only (`has_role(auth.uid(), 'admin')`).
-- No INSERT/DELETE policies (singleton, seeded by migration).
+### 4. Tidy
+- Keep the existing mobile bottom action sheet exactly as it is now (already responsive).
+- Desktop hover cluster (Smile + ⋯ outside the bubble) stays unchanged.
 
-## Frontend
-
-### 1. New hook `src/hooks/useFeatureFlags.ts`
-- Fetches `app_settings` once on app load.
-- Subscribes to realtime changes so toggling in admin propagates instantly without reload.
-- Exposes `{ feedEnabled, isLoading }`.
-
-### 2. App-level integration (`src/App.tsx`)
-- Wrap with a small `FeatureFlagsProvider` (context) so the value is shared.
-- When `feedEnabled === false`:
-  - Do **not** render the `<Route path="/feed">` (or render a redirect to `/`).
-  - Do **not** mount `<FeedPreloader />` — this avoids the background `import("./pages/Feed")` chunk fetch, achieving "kom load".
-- The Feed page is already `lazy()`-imported, so when the flag is off the chunk is never requested.
-
-### 3. Bottom nav (`src/components/layout/AppShell.tsx`)
-- Filter out the Feed tab when `feedEnabled === false`.
-
-### 4. Admin dashboard (`src/pages/Admin.tsx`)
-- Add a new tab **"Features"** with a toggle card:
-  - Label: "Feed (Posts & Stories Wall)"
-  - Description: "Disable to hide the Feed tab and unload its code from the app."
-  - `Switch` bound to `feed_enabled`.
-  - On change → update `app_settings` row; show toast.
-- No other admin tabs change.
-
-## What stays untouched
-- Stories bar, chat, notifications, auth — none of these are touched.
-- All existing feed code/files remain in place; they are simply not loaded when the flag is off.
+## Out of scope
+- No DB changes. No changes to `ReactionPicker`, `ChatView`, or other components.
+- No swipe-left action (some apps use it for forward/info — not requested).
 
 ## Verification
-- Toggle off in admin → Feed tab disappears from bottom nav, `/feed` redirects, no `Feed-*.js` chunk in network tab on next reload.
-- Toggle on → Feed tab returns instantly via realtime.
-
-### Out of scope
-- No removal of feed data or files.
-- No per-user feature toggles.
+- On mobile preview (375px): swipe a bubble right → reply composer opens; small drag snaps back; vertical scroll still works.
+- Tap the always-visible ⋯ → bottom sheet appears with Reply/Unsend/Delete/Edit + emoji row.
+- Desktop unchanged.

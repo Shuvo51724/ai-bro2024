@@ -12,7 +12,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
 import { downloadFile } from '@/lib/download-utils';
-import { memo, useState, useRef, useEffect } from 'react';
+import { memo, useState, useRef, useEffect, useCallback } from 'react';
 import ReactionPicker from './ReactionPicker';
 import MessageReactions from './MessageReactions';
 import type { AggregatedReaction } from '@/hooks/useMessageReactions';
@@ -151,6 +151,25 @@ const MessageBubble = ({
   const longPressFired = useRef(false);
   const [isEditing, setIsEditing] = useState(false);
   const [editText, setEditText] = useState(msg.content || '');
+
+  // Swipe-to-reply (touch only)
+  const swipeWrapRef = useRef<HTMLDivElement | null>(null);
+  const swipeStart = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const swipeRaf = useRef<number | null>(null);
+  const lastDragX = useRef(0);
+  const [showSwipeHint, setShowSwipeHint] = useState(false);
+  const SWIPE_TRIGGER = 64;
+
+  const resetSwipe = useCallback((animated: boolean) => {
+    const el = swipeWrapRef.current;
+    if (el) {
+      el.style.transition = animated ? 'transform 180ms ease-out' : '';
+      el.style.transform = '';
+    }
+    lastDragX.current = 0;
+    setShowSwipeHint(false);
+    swipeStart.current = null;
+  }, []);
 
   const { toast } = useToast();
 
@@ -367,6 +386,29 @@ const MessageBubble = ({
       )}
 
       <div className="relative max-w-[85%] sm:max-w-[70%] min-w-0 w-fit">
+        {/* Swipe-to-reply hint (mobile, behind bubble) */}
+        <div
+          aria-hidden
+          className={cn(
+            'sm:hidden pointer-events-none absolute top-1/2 -translate-y-1/2 -left-10 h-8 w-8 rounded-full bg-primary/15 text-primary flex items-center justify-center transition-opacity',
+            showSwipeHint ? 'opacity-100' : 'opacity-0'
+          )}
+        >
+          <Reply className="h-4 w-4" />
+        </div>
+
+        {/* Mobile 3-dot — always visible */}
+        <button
+          type="button"
+          onClick={() => setActionSheetOpen(true)}
+          className={cn(
+            'sm:hidden absolute z-10 h-6 w-6 rounded-full bg-card/80 backdrop-blur border border-border shadow-sm flex items-center justify-center text-muted-foreground active:scale-90 transition-transform',
+            isMine ? '-top-1 -left-1' : '-top-1 -right-1'
+          )}
+          aria-label="Message actions"
+        >
+          <span className="text-[11px] leading-none">⋯</span>
+        </button>
         {/* Context menu — mobile: inside corner, sm+: outside the bubble */}
         <div className={cn(
           'absolute z-10 hidden sm:flex items-center gap-0.5 opacity-0 group-hover/msg:opacity-100 focus-within:opacity-100 transition-opacity',
@@ -419,8 +461,10 @@ const MessageBubble = ({
         </div>
 
         <div
+          ref={swipeWrapRef}
+          style={{ touchAction: 'pan-y' }}
           className={cn(
-            'rounded-2xl text-[15px] sm:text-sm leading-relaxed min-w-0',
+            'rounded-2xl text-[15px] sm:text-sm leading-relaxed min-w-0 will-change-transform',
             isMediaOnly
               ? 'p-1 bg-card shadow-sm'
               : 'px-3.5 sm:px-4 py-2.5',
@@ -429,14 +473,57 @@ const MessageBubble = ({
               : 'bg-chat-bubble-received text-chat-bubble-received-fg rounded-bl-md')
           )}
           onPointerDown={(e) => {
-            // Only long-press on touch (avoid interfering with mouse selection / clicks).
-            if (e.pointerType === 'touch' && onToggleReaction) startLongPress();
+            if (e.pointerType !== 'touch') return;
+            if (onToggleReaction) startLongPress();
+            if (msg.is_deleted || isEditing) return;
+            swipeStart.current = { x: e.clientX, y: e.clientY, active: true };
           }}
-          onPointerUp={cancelLongPress}
-          onPointerLeave={cancelLongPress}
           onPointerMove={(e) => {
+            if (e.pointerType !== 'touch') return;
             if (longPressTimer.current && (Math.abs(e.movementX) > 4 || Math.abs(e.movementY) > 4)) cancelLongPress();
+            const s = swipeStart.current;
+            if (!s || !s.active) return;
+            const dx = e.clientX - s.x;
+            const dy = e.clientY - s.y;
+            if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+              // user is scrolling — abandon swipe
+              s.active = false;
+              resetSwipe(true);
+              return;
+            }
+            if (dx <= 0) {
+              if (lastDragX.current !== 0) {
+                lastDragX.current = 0;
+                if (swipeWrapRef.current) swipeWrapRef.current.style.transform = '';
+                setShowSwipeHint(false);
+              }
+              return;
+            }
+            const clamped = Math.min(dx, 100);
+            lastDragX.current = clamped;
+            if (swipeRaf.current == null) {
+              swipeRaf.current = requestAnimationFrame(() => {
+                swipeRaf.current = null;
+                if (swipeWrapRef.current) {
+                  swipeWrapRef.current.style.transition = '';
+                  swipeWrapRef.current.style.transform = `translateX(${lastDragX.current}px)`;
+                }
+              });
+            }
+            const shouldShow = clamped > 24;
+            if (shouldShow !== showSwipeHint) setShowSwipeHint(shouldShow);
           }}
+          onPointerUp={(e) => {
+            cancelLongPress();
+            if (e.pointerType !== 'touch') return;
+            const s = swipeStart.current;
+            if (s && s.active && lastDragX.current >= SWIPE_TRIGGER) {
+              onReply(msg);
+            }
+            resetSwipe(true);
+          }}
+          onPointerCancel={() => { cancelLongPress(); resetSwipe(true); }}
+          onPointerLeave={() => { cancelLongPress(); }}
           onContextMenu={(e) => {
             if (longPressFired.current) e.preventDefault();
           }}
