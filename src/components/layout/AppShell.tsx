@@ -1,10 +1,9 @@
 import { ReactNode, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { MessageCircle, Newspaper } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import { unlockNotifySound } from '@/lib/notification-sound';
-import { useFeatureFlags } from '@/hooks/useFeatureFlags';
 
 interface AppShellProps {
   children: ReactNode;
@@ -12,9 +11,8 @@ interface AppShellProps {
   hideMobileTabs?: boolean;
 }
 
-const allTabs = [
+const tabs = [
   { to: '/', label: 'Chat', icon: MessageCircle, end: true },
-  { to: '/feed', label: 'Feed', icon: Newspaper, end: false },
 ];
 
 /**
@@ -23,8 +21,6 @@ const allTabs = [
  * Chat and Feed. Keeps the existing page content untouched.
  */
 const AppShell = ({ children, hideMobileTabs = false }: AppShellProps) => {
-  const { feedEnabled } = useFeatureFlags();
-  const tabs = allTabs.filter((t) => t.to !== '/feed' || feedEnabled);
   useEffect(() => {
     const unlock = () => {
       unlockNotifySound();
