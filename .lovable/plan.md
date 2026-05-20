@@ -1,37 +1,39 @@
-## Goal
+## Plan to fix slow loading and repeated reload behavior
 
-Make the per-message action affordances on mobile feel like WhatsApp / Messenger: a quick **swipe-right to reply** gesture plus an always-visible compact **3-dot button** for the rest (Unsend, Delete, Edit, Reactions). Keep desktop behavior unchanged. Frontend-only, perf-conscious.
+### What I found
+- The hosted backend is healthy, so this looks like app-side/network-load behavior rather than an outage.
+- First load is making repeated duplicated requests, especially:
+  - `conversation_participants` 4 times
+  - notifications 2 times
+  - contacts 2 times
+  - conversation summaries 2 times
+  - profile online/session PATCH requests immediately on load
+- The main chat screen also loads several live features at startup even when the user has not opened a chat: stories, notifications, global message listener, audio-call listener, telemetry, online/session updates.
 
-## Changes — `src/components/chat/MessageBubble.tsx`
+### Changes I will make
+1. **Stop duplicate startup fetches**
+   - Guard `ConversationList` so it does not run the same chat-list fetch twice during initial mount/dev remounts.
+   - Guard global message notification setup so the same `conversation_participants` fetch/subscription is not started repeatedly.
+   - Keep all existing chat behavior intact.
 
-### 1. Swipe-right to reply (touch only)
-- Use the existing `onPointerDown/Move/Up` handlers; add lightweight horizontal-drag tracking when `pointerType === 'touch'`.
-- Track `dragX` in a ref (not state) and apply `transform: translateX(...)` directly to the bubble wrapper via `requestAnimationFrame` to avoid React re-renders during drag (perf).
-- Show a faint reply icon that fades/scales in behind the bubble as the user drags past ~24px.
-- Threshold: release past **64px** → fire `onReply(msg)` and snap back. Below threshold → snap back with CSS transition.
-- Vertical movement >10px cancels the gesture (so scrolling still works).
-- Disable swipe when `isEditing` is true or message is deleted.
+2. **Make notifications lazy**
+   - Change the top-right bell so initial page load only fetches a lightweight unread count.
+   - Load the full 50-notification list and actor profiles only when the user opens the bell.
+   - Keep realtime unread badge updates working.
 
-### 2. Always-visible 3-dot button on mobile
-- Currently the action cluster is `hidden sm:flex`. Add a separate compact mobile-only ⋯ button positioned at the bubble's top-outer corner (`absolute -top-1`, `-right-1` for received / `-left-1` for sent), `h-6 w-6`, semi-transparent card bg.
-- Tapping it opens the existing bottom action sheet (`actionSheetOpen = true`) — reuses all current options including the emoji row.
-- Remove long-press as the *only* discovery path: keep long-press as a bonus, but the visible dot ensures discoverability.
+3. **Reduce repeated profile PATCH load**
+   - Debounce/throttle online/session profile updates in `AuthContext` so focus/visibility/auth initialization does not send multiple PATCH requests back-to-back.
+   - Keep online status and single active session protection working.
 
-### 3. Performance optimizations
-- Drag state via `useRef` + direct DOM `style.transform`; only set React state on gesture start/end to flip the swipe-icon visibility.
-- Add `touch-action: pan-y` on the bubble wrapper so vertical scroll stays native and only horizontal is intercepted.
-- Skip all swipe handlers entirely on non-touch devices (early return on `pointerType !== 'touch'`).
-- No new dependencies (no framer-motion gesture, no react-use-gesture) — keeps bundle size unchanged.
+4. **Lazy-load heavier non-critical features after the chat list paints**
+   - Delay stories bar and call overlay/listeners until after the first screen is visible.
+   - This keeps the chat list usable faster and reduces startup requests.
 
-### 4. Tidy
-- Keep the existing mobile bottom action sheet exactly as it is now (already responsive).
-- Desktop hover cluster (Smile + ⋯ outside the bubble) stays unchanged.
+5. **Database performance safety migration**
+   - Add safe indexes for the hot reads if missing, especially notification ordering and story expiry ordering.
+   - No table removals, no destructive changes, and RLS/security rules stay unchanged.
 
-## Out of scope
-- No DB changes. No changes to `ReactionPicker`, `ChatView`, or other components.
-- No swipe-left action (some apps use it for forward/info — not requested).
-
-## Verification
-- On mobile preview (375px): swipe a bubble right → reply composer opens; small drag snaps back; vertical scroll still works.
-- Tap the always-visible ⋯ → bottom sheet appears with Reply/Unsend/Delete/Edit + emoji row.
-- Desktop unchanged.
+### Validation
+- Re-check browser performance/network after changes.
+- Confirm startup requests drop and no repeated reload loop appears.
+- Confirm the chat list, notification bell, stories, and calls still open normally.
