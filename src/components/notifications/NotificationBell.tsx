@@ -7,7 +7,7 @@ import NotificationSheet from './NotificationSheet';
 
 const NotificationBell = () => {
   const [open, setOpen] = useState(false);
-  const { notifications, unreadCount, markRead, markAllRead, loading } = useInAppNotifications();
+  const { notifications, unreadCount, markRead, markAllRead, loading } = useInAppNotifications({ enabled: open });
 
   return (
     <>
