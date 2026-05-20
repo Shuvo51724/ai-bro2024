@@ -138,7 +138,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const userId = user.id;
     let cancelled = false;
 
+    // Throttle PATCH /profiles online updates so focus/visibility/heartbeat
+    // bursts can't trigger several writes in a few seconds.
+    let lastOnlineAt = 0;
+    const ONLINE_MIN_GAP_MS = 20 * 1000;
     const setOnline = async () => {
+      const now = Date.now();
+      if (now - lastOnlineAt < ONLINE_MIN_GAP_MS) return;
+      lastOnlineAt = now;
       const { error } = await supabase
         .from('profiles')
         .update({ is_online: true, last_seen: new Date().toISOString() })

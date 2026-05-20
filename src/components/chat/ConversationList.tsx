@@ -74,17 +74,19 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
 
   const convIdsRef = useRef<Set<string>>(new Set());
   const lastFetchRef = useRef<number>(0);
+  const inflightRef = useRef<Promise<void> | null>(null);
 
   const fetchConversations = useCallback(async () => {
     if (!user) return;
+    // Coalesce concurrent calls (StrictMode double-mount, focus + initial mount, etc.)
+    if (inflightRef.current) return inflightRef.current;
+    if (Date.now() - lastFetchRef.current < 1500) return;
     lastFetchRef.current = Date.now();
-
-    // Single round-trip via SECURITY DEFINER RPC. This replaces ~5 separate
-    // queries and works the same in preview, localhost, and self-hosting.
-    const [{ data, error }, contactsRes] = await Promise.all([
-      supabase.rpc('get_conversation_summaries' as any),
-      supabase.from('contacts').select('contact_id, relationship').eq('user_id', user.id),
-    ]);
+    const run = (async () => {
+      const [{ data, error }, contactsRes] = await Promise.all([
+        supabase.rpc('get_conversation_summaries' as any),
+        supabase.from('contacts').select('contact_id, relationship').eq('user_id', user.id),
+      ]);
     if (error) {
       console.error('[chat-list] bootstrap failed', error);
       toast({
@@ -132,6 +134,9 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     }
     convIdsRef.current = new Set(ids);
     setConversations(items);
+    })();
+    inflightRef.current = run.finally(() => { inflightRef.current = null; });
+    return inflightRef.current;
   }, [user, toast]);
 
   useEffect(() => {

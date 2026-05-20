@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { getMyConversationIds } from '@/lib/my-conversations';
 import type { Tables } from '@/integrations/supabase/types';
 
 export type CallState = 'idle' | 'calling' | 'ringing' | 'in_call' | 'ended';
@@ -243,12 +244,8 @@ export const useAudioCall = () => {
     };
 
     (async () => {
-      const { data } = await supabase
-        .from('conversation_participants')
-        .select('conversation_id')
-        .eq('user_id', user.id);
-      if (!mounted || !data) return;
-      const ids = Array.from(new Set(data.map(d => d.conversation_id)));
+      const ids = await getMyConversationIds(user.id);
+      if (!mounted) return;
       ids.forEach(subscribeTo);
     })();
 
