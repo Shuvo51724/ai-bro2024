@@ -8,7 +8,6 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { NotificationPrefsProvider } from "@/hooks/useNotificationPreferences";
 import { TelemetryProvider } from "@/contexts/TelemetryContext";
-import { FeatureFlagsProvider, useFeatureFlags } from "@/hooks/useFeatureFlags";
 import { usePageTracking } from "@/hooks/usePageTracking";
 import ConsentBanner from "@/components/telemetry/ConsentBanner";
 import Index from "./pages/Index";
@@ -25,23 +24,6 @@ const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const Admin = lazy(() => import("./pages/Admin"));
 const NotFound = lazy(() => import("./pages/NotFound"));
-const Feed = lazy(() => import("./pages/Feed"));
-
-/**
- * Warm the Feed chunk in the background so navigating to /feed feels instant.
- * Only runs when the user is on the home route to avoid wasted work elsewhere.
- */
-const FeedPreloader = () => {
-  const location = useLocation();
-  const { feedEnabled } = useFeatureFlags();
-  useEffect(() => {
-    if (!feedEnabled) return;
-    if (location.pathname !== "/") return;
-    const id = window.setTimeout(() => { void import("./pages/Feed"); }, 1500);
-    return () => window.clearTimeout(id);
-  }, [location.pathname, feedEnabled]);
-  return null;
-};
 
 const queryClient = new QueryClient();
 
@@ -50,13 +32,6 @@ const RouteFallback = () => (
     <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
   </div>
 );
-
-const FeedRoute = () => {
-  const { feedEnabled, isLoading } = useFeatureFlags();
-  if (isLoading) return <RouteFallback />;
-  if (!feedEnabled) return <Navigate to="/" replace />;
-  return <Feed />;
-};
 
 const PageTracker = () => { usePageTracking(); return null; };
 
@@ -91,8 +66,7 @@ const App = () => (
       <AuthProvider>
         <TelemetryProvider>
           <NotificationPrefsProvider>
-            <FeatureFlagsProvider>
-              <TooltipProvider>
+            <TooltipProvider>
               <Toaster />
               <Sonner />
               <BrowserRouter>
@@ -100,7 +74,6 @@ const App = () => (
                 <Suspense fallback={<RouteFallback />}>
                   <Routes>
                     <Route path="/" element={<Index />} />
-                    <Route path="/feed" element={<FeedRoute />} />
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
                     <Route path="/forgot-password" element={<ForgotPassword />} />
@@ -109,14 +82,12 @@ const App = () => (
                     <Route path="*" element={<NotFound />} />
                   </Routes>
                 </Suspense>
-                <FeedPreloader />
                 <Suspense fallback={null}>
                   <DebugPanel />
                 </Suspense>
                 <ConsentBanner />
               </BrowserRouter>
-              </TooltipProvider>
-            </FeatureFlagsProvider>
+            </TooltipProvider>
           </NotificationPrefsProvider>
         </TelemetryProvider>
       </AuthProvider>
