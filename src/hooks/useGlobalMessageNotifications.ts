@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useNotifications } from './useNotifications';
 import { playNotifySound } from '@/lib/notification-sound';
 import { useNotificationPreferences } from './useNotificationPreferences';
+import { getMyConversationIds } from '@/lib/my-conversations';
 
 interface SenderInfo {
   username: string;
@@ -113,12 +114,9 @@ export const useGlobalMessageNotifications = (
     };
 
     const setup = async () => {
-      const { data: parts } = await supabase
-        .from('conversation_participants')
-        .select('conversation_id')
-        .eq('user_id', user.id);
+      const partIds = await getMyConversationIds(user.id);
       if (cancelled) return;
-      const convIds = new Set((parts || []).map((p) => p.conversation_id));
+      const convIds = new Set(partIds);
       if (convIds.size === 0) return;
 
       // One channel for the user, with a `.on` per conversation id (filtered server-side).
