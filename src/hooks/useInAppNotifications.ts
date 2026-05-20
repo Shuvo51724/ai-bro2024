@@ -27,12 +27,15 @@ export interface AppNotification {
  * postgres_changes. Exposes helpers for marking individual or all notifications
  * as read.
  */
-export const useInAppNotifications = () => {
+export const useInAppNotifications = (options?: { enabled?: boolean }) => {
+  const enabled = options?.enabled ?? true;
   const { user } = useAuth();
   const { prefs } = useNotificationPreferences();
   const { showNotification } = useNotifications();
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [unreadCountServer, setUnreadCountServer] = useState(0);
+  const [hasLoadedList, setHasLoadedList] = useState(false);
 
   const enrich = useCallback(async (rows: AppNotification[]) => {
     const actorIds = Array.from(new Set(rows.map((r) => r.actor_id).filter((x): x is string => !!x)));
@@ -56,7 +59,7 @@ export const useInAppNotifications = () => {
     }
     let cancelled = false;
 
-    const load = async () => {
+    const loadList = async () => {
       setLoading(true);
       const { data } = await supabase
         .from('notifications')
@@ -69,9 +72,24 @@ export const useInAppNotifications = () => {
       if (!cancelled) {
         setNotifications(enriched);
         setLoading(false);
+        setHasLoadedList(true);
       }
     };
-    load();
+
+    const loadCount = async () => {
+      const { count } = await supabase
+        .from('notifications')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id)
+        .eq('read', false);
+      if (!cancelled) setUnreadCountServer(count || 0);
+    };
+
+    if (enabled && !hasLoadedList) {
+      void loadList();
+    } else if (!hasLoadedList) {
+      void loadCount();
+    }
 
     const channel = supabase
       .channel(`notifications-${user.id}`)
@@ -80,10 +98,16 @@ export const useInAppNotifications = () => {
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
         async (payload) => {
           const row = payload.new as AppNotification;
-          const [enriched] = await enrich([row]);
-          setNotifications((prev) => [enriched, ...prev].slice(0, 50));
+          // Only enrich + insert into the list if we've actually loaded it.
+          // Otherwise just bump the lightweight unread badge counter.
+          if (hasLoadedList) {
+            const [enriched] = await enrich([row]);
+            setNotifications((prev) => [enriched, ...prev].slice(0, 50));
+          } else {
+            setUnreadCountServer((c) => c + 1);
+          }
           if (prefs.enabled) {
-            const actorName = enriched.actor?.username || 'Someone';
+            const actorName = row.actor_id ? 'Someone' : 'Someone';
             const titleMap: Record<string, string> = {
               post_like: `${actorName} liked your post`,
               post_comment: `${actorName} commented on your post`,
@@ -92,13 +116,13 @@ export const useInAppNotifications = () => {
               story_reaction: `${actorName} reacted to your story`,
               message_mention: `${actorName} mentioned you`,
             };
-            const title = titleMap[enriched.type] || `${actorName} sent you a notification`;
-            const body = enriched.preview || enriched.emoji || '';
+            const title = titleMap[row.type] || `${actorName} sent you a notification`;
+            const body = row.preview || row.emoji || '';
             if (prefs.desktop) {
               showNotification(title, {
                 body,
-                tag: `notif-${enriched.id}`,
-                icon: enriched.actor?.avatar_url || '/placeholder.svg',
+                tag: `notif-${row.id}`,
+                icon: '/placeholder.svg',
               });
             }
             if (prefs.sound) playNotifySound();
@@ -111,6 +135,9 @@ export const useInAppNotifications = () => {
         (payload) => {
           const row = payload.new as AppNotification;
           setNotifications((prev) => prev.map((n) => (n.id === row.id ? { ...n, ...row } : n)));
+          if (!hasLoadedList && row.read) {
+            setUnreadCountServer((c) => Math.max(0, c - 1));
+          }
         },
       )
       .subscribe();
@@ -119,19 +146,24 @@ export const useInAppNotifications = () => {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [user, enrich, prefs, showNotification]);
+  }, [user, enabled, hasLoadedList, enrich, prefs, showNotification]);
 
-  const unreadCount = useMemo(() => notifications.filter((n) => !n.read).length, [notifications]);
+  const unreadCount = useMemo(
+    () => (hasLoadedList ? notifications.filter((n) => !n.read).length : unreadCountServer),
+    [hasLoadedList, notifications, unreadCountServer],
+  );
 
   const markRead = useCallback(async (id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
     await supabase.from('notifications').update({ read: true }).eq('id', id);
+    setUnreadCountServer((c) => Math.max(0, c - 1));
   }, []);
 
   const markAllRead = useCallback(async () => {
     if (!user) return;
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     await supabase.from('notifications').update({ read: true }).eq('user_id', user.id).eq('read', false);
+    setUnreadCountServer(0);
   }, [user]);
 
   return { notifications, loading, unreadCount, markRead, markAllRead };
