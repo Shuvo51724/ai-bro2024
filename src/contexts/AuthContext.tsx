@@ -313,10 +313,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { error };
   };
 
+  const setChatPin = async (pin: string | null) => {
+    if (!user) return { error: 'Not authenticated' };
+    const { error } = await supabase
+      .from('user_secrets')
+      .upsert({ user_id: user.id, chat_pin: pin }, { onConflict: 'user_id' });
+    if (!error) setChatPinState(pin);
+    return { error };
+  };
+
   return (
     <AuthContext.Provider value={{
-      user, session, profile, isLoading, isAdmin,
-      signUp, signIn, signOut, updateProfile, refreshProfile,
+      user, session, profile, isLoading, isAdmin, chatPin,
+      signUp, signIn, signOut, updateProfile, refreshProfile, setChatPin,
     }}>
       {children}
     </AuthContext.Provider>
