@@ -13,11 +13,13 @@ interface AuthContextType {
   profile: Profile | null;
   isLoading: boolean;
   isAdmin: boolean;
+  chatPin: string | null;
   signUp: (email: string, password: string, username: string) => Promise<{ error: any }>;
   signIn: (email: string, password: string) => Promise<{ error: any }>;
   signOut: () => Promise<void>;
   updateProfile: (updates: Partial<Profile>) => Promise<{ error: any }>;
   refreshProfile: () => Promise<void>;
+  setChatPin: (pin: string | null) => Promise<{ error: any }>;
 }
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
@@ -30,12 +32,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<Profile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [chatPin, setChatPinState] = useState<string | null>(null);
 
   const fetchProfile = async (userId: string) => {
     try {
-      const [profileResult, roleResult] = await Promise.all([
+      const [profileResult, roleResult, secretsResult] = await Promise.all([
         supabase.from('profiles').select('*').eq('user_id', userId).single(),
         supabase.rpc('has_role', { _user_id: userId, _role: 'admin' }),
+        supabase.from('user_secrets').select('chat_pin').eq('user_id', userId).maybeSingle(),
       ]);
       if (profileResult.error) {
         logDebug('rls', 'AuthContext.fetchProfile',
@@ -48,6 +52,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       setProfile(profileResult.data);
       setIsAdmin(roleResult.data === true);
+      setChatPinState(secretsResult.data?.chat_pin ?? null);
     } catch (e: any) {
       console.error('[auth] fetchProfile failed', e);
       logDebug('error', 'AuthContext.fetchProfile', e?.message || 'unknown error', e);
@@ -229,9 +234,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.setItem(STORAGE_KEY, token);
       }
       const { error } = await supabase
-        .from('profiles')
-        .update({ active_session_id: token })
-        .eq('user_id', userId);
+        .from('user_secrets')
+        .upsert({ user_id: userId, active_session_id: token }, { onConflict: 'user_id' });
       if (error) {
         logDebug('error', 'AuthContext.session', `claim failed: ${error.message}`);
       }
@@ -245,7 +249,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .channel(`session-guard-${userId}`)
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `user_id=eq.${userId}` },
+        { event: '*', schema: 'public', table: 'user_secrets', filter: `user_id=eq.${userId}` },
         async (payload) => {
           if (cancelled) return;
           const row = payload.new as { active_session_id?: string | null };
@@ -309,10 +313,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { error };
   };
 
+  const setChatPin = async (pin: string | null) => {
+    if (!user) return { error: 'Not authenticated' };
+    const { error } = await supabase
+      .from('user_secrets')
+      .upsert({ user_id: user.id, chat_pin: pin }, { onConflict: 'user_id' });
+    if (!error) setChatPinState(pin);
+    return { error };
+  };
+
   return (
     <AuthContext.Provider value={{
-      user, session, profile, isLoading, isAdmin,
-      signUp, signIn, signOut, updateProfile, refreshProfile,
+      user, session, profile, isLoading, isAdmin, chatPin,
+      signUp, signIn, signOut, updateProfile, refreshProfile, setChatPin,
     }}>
       {children}
     </AuthContext.Provider>
