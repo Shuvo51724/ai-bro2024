@@ -229,9 +229,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.setItem(STORAGE_KEY, token);
       }
       const { error } = await supabase
-        .from('profiles')
-        .update({ active_session_id: token })
-        .eq('user_id', userId);
+        .from('user_secrets')
+        .upsert({ user_id: userId, active_session_id: token }, { onConflict: 'user_id' });
       if (error) {
         logDebug('error', 'AuthContext.session', `claim failed: ${error.message}`);
       }
@@ -245,7 +244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       .channel(`session-guard-${userId}`)
       .on(
         'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `user_id=eq.${userId}` },
+        { event: '*', schema: 'public', table: 'user_secrets', filter: `user_id=eq.${userId}` },
         async (payload) => {
           if (cancelled) return;
           const row = payload.new as { active_session_id?: string | null };
