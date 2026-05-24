@@ -14,7 +14,7 @@ interface PinLockDialogProps {
 }
 
 const PinLockDialog = ({ open, onOpenChange, mode, onSuccess }: PinLockDialogProps) => {
-  const { profile, refreshProfile } = useAuth();
+  const { chatPin, setChatPin } = useAuth();
   const { toast } = useToast();
   const [pin, setPin] = useState(['', '', '', '']);
   const [confirmPin, setConfirmPin] = useState(['', '', '', '']);
@@ -61,7 +61,7 @@ const PinLockDialog = ({ open, onOpenChange, mode, onSuccess }: PinLockDialogPro
     const pinStr = pin.join('');
 
     if (mode === 'verify') {
-      if (pinStr === profile?.chat_pin) {
+      if (pinStr === chatPin) {
         onSuccess?.();
         onOpenChange(false);
       } else {
@@ -88,17 +88,11 @@ const PinLockDialog = ({ open, onOpenChange, mode, onSuccess }: PinLockDialogPro
       return;
     }
 
-    const { error: dbError } = await supabase
-      .from('profiles')
-      .update({ chat_pin: pinStr })
-      .eq('user_id', profile?.user_id || '');
-
+    const { error: dbError } = await setChatPin(pinStr);
     if (dbError) {
       setError('Failed to save PIN');
       return;
     }
-
-    await refreshProfile();
     toast({ title: mode === 'set' ? 'PIN set!' : 'PIN changed!' });
     onSuccess?.();
     onOpenChange(false);

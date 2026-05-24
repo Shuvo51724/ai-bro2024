@@ -246,7 +246,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   };
 
   const toggleLock = async (convId: string, currentlyLocked: boolean) => {
-    if (!profile?.chat_pin) {
+    if (!chatPin) {
       setPinMode('set');
       setPendingAction(() => async () => {
         await supabase
@@ -271,7 +271,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
   };
 
   const handleShowHidden = () => {
-    if (!profile?.chat_pin) {
+    if (!chatPin) {
       setShowHidden(true);
       return;
     }
@@ -361,7 +361,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
                 onClick={() => {
                   if (conv.isLocked && !showHidden) return;
                   if (conv.isLocked && showHidden) {
-                    if (!profile?.chat_pin) { onSelectConversation(conv.id); return; }
+                    if (!chatPin) { onSelectConversation(conv.id); return; }
                     setPinMode('verify');
                     setPendingAction(() => () => onSelectConversation(conv.id));
                     setShowPinDialog(true);
