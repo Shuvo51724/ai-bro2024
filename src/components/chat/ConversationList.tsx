@@ -58,7 +58,7 @@ interface ConversationListProps {
 
 const ConversationList = ({ activeConversation, onSelectConversation }: ConversationListProps) => {
   usePresenceTick();
-  const { user, profile, signOut } = useAuth();
+  const { user, profile, chatPin, signOut } = useAuth();
   const onlineSnap = useOnlineUsers(user?.id ?? null);
   const { theme, toggleTheme } = useTheme();
   const { toast } = useToast();
