@@ -1,39 +1,38 @@
-## Plan to fix slow loading and repeated reload behavior
+## Problem
 
-### What I found
-- The hosted backend is healthy, so this looks like app-side/network-load behavior rather than an outage.
-- First load is making repeated duplicated requests, especially:
-  - `conversation_participants` 4 times
-  - notifications 2 times
-  - contacts 2 times
-  - conversation summaries 2 times
-  - profile online/session PATCH requests immediately on load
-- The main chat screen also loads several live features at startup even when the user has not opened a chat: stories, notifications, global message listener, audio-call listener, telemetry, online/session updates.
+After the recent security hardening migration, two regressions appeared:
 
-### Changes I will make
-1. **Stop duplicate startup fetches**
-   - Guard `ConversationList` so it does not run the same chat-list fetch twice during initial mount/dev remounts.
-   - Guard global message notification setup so the same `conversation_participants` fetch/subscription is not started repeatedly.
-   - Keep all existing chat behavior intact.
+1. **"Could not load conversations / schema cache" error** — the app is slow and shows a red error toast. This points to queries still referencing columns that were moved off `profiles` (`chat_pin`, `active_session_id`) into the new `user_secrets` table, or RPCs whose signatures changed. PostgREST returns a schema-cache error when a client queries a missing column.
 
-2. **Make notifications lazy**
-   - Change the top-right bell so initial page load only fetches a lightweight unread count.
-   - Load the full 50-notification list and actor profiles only when the user opens the bell.
-   - Keep realtime unread badge updates working.
+2. **"Media unavailable" on chat images** — the `message-attachments` bucket was switched from public to private, but the message rendering code still builds a plain public URL (`getPublicUrl`) instead of a signed URL. Private bucket + public URL = broken images for every existing and new attachment.
 
-3. **Reduce repeated profile PATCH load**
-   - Debounce/throttle online/session profile updates in `AuthContext` so focus/visibility/auth initialization does not send multiple PATCH requests back-to-back.
-   - Keep online status and single active session protection working.
+## Fix
 
-4. **Lazy-load heavier non-critical features after the chat list paints**
-   - Delay stories bar and call overlay/listeners until after the first screen is visible.
-   - This keeps the chat list usable faster and reduces startup requests.
+### 1. Restore conversation loading
+- Grep the codebase for any remaining reads/writes of `profiles.chat_pin` and `profiles.active_session_id` and route them through `user_secrets` (the AuthContext/PinLockDialog/ConversationList were updated last turn, but other call sites — `get_chat_bootstrap` RPC, hooks, admin panels — likely still reference the old columns).
+- Re-check `get_chat_bootstrap` and any other SECURITY DEFINER RPC the chat list calls; if its SELECT list still mentions the dropped columns, the function itself errors and the whole conversation list fails. Patch the function via a new migration to drop those columns from its return shape.
+- Verify EXECUTE grants on the RPCs the chat list uses — if `authenticated` lost EXECUTE on `get_chat_bootstrap`, every load fails. Re-grant where needed.
 
-5. **Database performance safety migration**
-   - Add safe indexes for the hot reads if missing, especially notification ordering and story expiry ordering.
-   - No table removals, no destructive changes, and RLS/security rules stay unchanged.
+### 2. Fix chat image rendering
+- In the message bubble / attachment rendering path, replace `supabase.storage.from('message-attachments').getPublicUrl(path)` with `createSignedUrl(path, 3600)` and cache the resulting URL per-message for the session.
+- Make sure the path stored on new uploads matches the new RLS naming convention `<owner_id>/<conversation_id>/<filename>` (the storage policy added last turn requires this); back-fill the upload helper if it doesn't.
+- For older messages whose paths don't fit the new convention, fall back to opening the original via a signed URL request; if the policy rejects, show the existing "Media unavailable / Retry" card (already implemented).
 
-### Validation
-- Re-check browser performance/network after changes.
-- Confirm startup requests drop and no repeated reload loop appears.
-- Confirm the chat list, notification bell, stories, and calls still open normally.
+### 3. Performance pass
+- The "too slow" symptom is mostly the failing query retrying. Once the schema-cache error is gone, load time should drop. Additionally:
+  - Confirm `ConversationList` still uses the cached `my-conversations` helper added earlier and isn't re-fetching on every render.
+  - Confirm `NotificationBell` and `useGlobalMessageNotifications` aren't subscribing twice after the AuthContext change.
+
+## Technical details
+
+Files likely to change:
+- `supabase/migrations/<new>.sql` — patch `get_chat_bootstrap` (and any other RPC) to stop selecting `chat_pin` / `active_session_id` from `profiles`; re-`GRANT EXECUTE ... TO authenticated` on chat RPCs.
+- `src/components/chat/MessageBubble.tsx` (and/or `src/lib/upload-utils.ts`) — switch attachment URL resolution to `createSignedUrl`, add a small in-memory cache keyed by storage path.
+- `src/components/chat/ChatView.tsx` / `ConversationList.tsx` — remove any remaining references to the dropped profile columns if grep finds them.
+- No UI redesign; this is purely a regression fix.
+
+## Verification
+- Reload `/login` → sign in → conversation list loads with no red toast.
+- Open a chat with image attachments → images render (signed URL in network tab).
+- Send a new image → renders immediately for sender and recipient.
+- Run the Supabase linter; confirm no new warnings introduced.
