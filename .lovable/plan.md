@@ -1,38 +1,42 @@
-## Problem
+## Index audit
 
-After the recent security hardening migration, two regressions appeared:
+Queried `pg_indexes` for all chat-related public tables. The critical index for `get_chat_bootstrap` pagination is already in place.
 
-1. **"Could not load conversations / schema cache" error** — the app is slow and shows a red error toast. This points to queries still referencing columns that were moved off `profiles` (`chat_pin`, `active_session_id`) into the new `user_secrets` table, or RPCs whose signatures changed. PostgREST returns a schema-cache error when a client queries a missing column.
+### Already present (no action needed)
+- `messages (conversation_id, created_at DESC)` — `idx_messages_conv_created` ✅ (powers paginated `get_chat_bootstrap`, `get_conversation_summaries` last-message lookup, and `has_more` EXISTS check)
+- `messages (sender_id)` — `idx_messages_sender_id`
+- `conversation_participants (user_id)` — `idx_conv_participants_user`
+- `conversation_participants (conversation_id, user_id)` — unique index (covers `is_conversation_member`)
+- `message_seen_by (message_id)` and unique `(message_id, user_id)`
+- `message_reactions (message_id)` and unique `(message_id, user_id, emoji)`
+- `message_deletions (message_id)` and unique `(message_id, user_id)`
+- `notifications (user_id, read, created_at DESC)` — `idx_notifications_user_read`
+- `page_visits`, `user_sessions`, `story_views` — adequate
 
-2. **"Media unavailable" on chat images** — the `message-attachments` bucket was switched from public to private, but the message rendering code still builds a plain public URL (`getPublicUrl`) instead of a signed URL. Private bucket + public URL = broken images for every existing and new attachment.
+### Missing / recommended additions
 
-## Fix
+1. `messages (reply_to)` — partial index where `reply_to IS NOT NULL`. Threaded reply lookups currently sequential scan.
+2. `message_deletions (user_id, message_id)` — speeds up the `deleted_for_me` join in `get_chat_bootstrap` (current index is `(message_id)` only, so per-user filtering scans).
+3. `contacts (contact_id)` — `sync_relationship` trigger and reverse-relationship lookups in `get_chat_bootstrap` filter on `contact_id`; only `(user_id, contact_id)` unique exists, which can't serve `contact_id`-leading predicates.
+4. `notifications (user_id, type, story_id, actor_id)` partial — supports the dedupe `EXISTS` in `notify_story_view`. Optional; only worth it if notifications table grows large.
 
-### 1. Restore conversation loading
-- Grep the codebase for any remaining reads/writes of `profiles.chat_pin` and `profiles.active_session_id` and route them through `user_secrets` (the AuthContext/PinLockDialog/ConversationList were updated last turn, but other call sites — `get_chat_bootstrap` RPC, hooks, admin panels — likely still reference the old columns).
-- Re-check `get_chat_bootstrap` and any other SECURITY DEFINER RPC the chat list calls; if its SELECT list still mentions the dropped columns, the function itself errors and the whole conversation list fails. Patch the function via a new migration to drop those columns from its return shape.
-- Verify EXECUTE grants on the RPCs the chat list uses — if `authenticated` lost EXECUTE on `get_chat_bootstrap`, every load fails. Re-grant where needed.
+### Migration plan
 
-### 2. Fix chat image rendering
-- In the message bubble / attachment rendering path, replace `supabase.storage.from('message-attachments').getPublicUrl(path)` with `createSignedUrl(path, 3600)` and cache the resulting URL per-message for the session.
-- Make sure the path stored on new uploads matches the new RLS naming convention `<owner_id>/<conversation_id>/<filename>` (the storage policy added last turn requires this); back-fill the upload helper if it doesn't.
-- For older messages whose paths don't fit the new convention, fall back to opening the original via a signed URL request; if the policy rejects, show the existing "Media unavailable / Retry" card (already implemented).
+One new migration creating items 1–3 with `CREATE INDEX IF NOT EXISTS` (skip #4 unless you want it):
 
-### 3. Performance pass
-- The "too slow" symptom is mostly the failing query retrying. Once the schema-cache error is gone, load time should drop. Additionally:
-  - Confirm `ConversationList` still uses the cached `my-conversations` helper added earlier and isn't re-fetching on every render.
-  - Confirm `NotificationBell` and `useGlobalMessageNotifications` aren't subscribing twice after the AuthContext change.
+```sql
+CREATE INDEX IF NOT EXISTS idx_messages_reply_to
+  ON public.messages (reply_to) WHERE reply_to IS NOT NULL;
 
-## Technical details
+CREATE INDEX IF NOT EXISTS idx_message_deletions_user_message
+  ON public.message_deletions (user_id, message_id);
 
-Files likely to change:
-- `supabase/migrations/<new>.sql` — patch `get_chat_bootstrap` (and any other RPC) to stop selecting `chat_pin` / `active_session_id` from `profiles`; re-`GRANT EXECUTE ... TO authenticated` on chat RPCs.
-- `src/components/chat/MessageBubble.tsx` (and/or `src/lib/upload-utils.ts`) — switch attachment URL resolution to `createSignedUrl`, add a small in-memory cache keyed by storage path.
-- `src/components/chat/ChatView.tsx` / `ConversationList.tsx` — remove any remaining references to the dropped profile columns if grep finds them.
-- No UI redesign; this is purely a regression fix.
+CREATE INDEX IF NOT EXISTS idx_contacts_contact_id
+  ON public.contacts (contact_id);
+```
 
-## Verification
-- Reload `/login` → sign in → conversation list loads with no red toast.
-- Open a chat with image attachments → images render (signed URL in network tab).
-- Send a new image → renders immediately for sender and recipient.
-- Run the Supabase linter; confirm no new warnings introduced.
+No schema, RLS, or function changes. No client code changes. Safe, additive, and idempotent.
+
+### Verification
+- Re-run `pg_indexes` query to confirm presence.
+- `EXPLAIN` the `get_chat_bootstrap` body to confirm Index Scan on `idx_messages_conv_created` (already in use).
