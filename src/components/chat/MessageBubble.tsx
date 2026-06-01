@@ -2,21 +2,21 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { safeFormat } from '@/lib/date-utils';
 import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile, Eye, EyeOff, Loader2, Pencil, X } from 'lucide-react';
-import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
-import ImageLightbox from './ImageLightbox';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
 import { downloadFile } from '@/lib/download-utils';
-import { memo, useState, useRef, useEffect, useCallback } from 'react';
+import { lazy, memo, Suspense, useState, useRef, useEffect, useCallback } from 'react';
 import ReactionPicker from './ReactionPicker';
 import MessageReactions from './MessageReactions';
 import type { AggregatedReaction } from '@/hooks/useMessageReactions';
 import { Textarea } from '@/components/ui/textarea';
+
+const ImageLightbox = lazy(() => import('./ImageLightbox'));
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
