@@ -171,7 +171,8 @@ export const useAudioCall = () => {
 
   useEffect(() => {
     if (!user) return;
-    const ch = supabase.channel(CALL_BROADCAST_CHANNEL, {
+    const inboundName = callChannelName(user.id);
+    const ch = supabase.channel(inboundName, {
       config: { broadcast: { self: false, ack: true } },
     });
 
@@ -180,11 +181,7 @@ export const useAudioCall = () => {
         if (!user || p.to !== user.id) return;
         // Already busy → decline
         if (pcRef.current || stateRef.current !== 'idle') {
-          ch.send({
-            type: 'broadcast',
-            event: 'call-decline',
-            payload: { from: user.id, to: p.from, conversationId: p.conversationId },
-          });
+          void sendOnChannel(p.conversationId, 'call-decline', { to: p.from });
           return;
         }
         activeConvRef.current = p.conversationId;
@@ -243,27 +240,16 @@ export const useAudioCall = () => {
     const ready = new Promise<void>((resolve) => {
       ch.subscribe((status) => { if (status === 'SUBSCRIBED') resolve(); });
     });
-    channelsRef.current.set(CALL_BROADCAST_CHANNEL, { ch, ready });
+    channelsRef.current.set(inboundName, { ch, ready });
 
     return () => {
       supabase.removeChannel(ch);
-      channelsRef.current.delete(CALL_BROADCAST_CHANNEL);
+      channelsRef.current.delete(inboundName);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  const ensureChannel = useCallback((_conversationId: string): Promise<void> => {
-    let entry = channelsRef.current.get(CALL_BROADCAST_CHANNEL);
-    if (entry) return entry.ready;
-    const ch = supabase.channel(CALL_BROADCAST_CHANNEL, {
-      config: { broadcast: { self: false, ack: true } },
-    });
-    const ready = new Promise<void>((resolve) => {
-      ch.subscribe((status) => { if (status === 'SUBSCRIBED') resolve(); });
-    });
-    channelsRef.current.set(CALL_BROADCAST_CHANNEL, { ch, ready });
-    return ready;
-  }, []);
+  const ensureChannel = useCallback((_conversationId: string): Promise<void> => Promise.resolve(), []);
 
   const startCall = useCallback(async (
     conversationId: string,
