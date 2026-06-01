@@ -11,7 +11,6 @@ import { TelemetryProvider } from "@/contexts/TelemetryContext";
 import { usePageTracking } from "@/hooks/usePageTracking";
 import ConsentBanner from "@/components/telemetry/ConsentBanner";
 import Index from "./pages/Index";
-import Login from "./pages/Login";
 
 // Debug panel only ships in dev builds — completely tree-shaken in prod.
 const DebugPanel = import.meta.env.DEV
@@ -19,6 +18,7 @@ const DebugPanel = import.meta.env.DEV
   : () => null;
 
 // Lazy-load less-critical routes for a faster initial load
+const Login = lazy(() => import("./pages/Login"));
 const Register = lazy(() => import("./pages/Register"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));

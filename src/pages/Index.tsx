@@ -2,8 +2,8 @@ import { lazy, Suspense, useState, useCallback } from "react";
 import { useAuth } from "@/contexts/AuthContext";
 import { Navigate, Link } from "react-router-dom";
 import ConversationList from "@/components/chat/ConversationList";
-import ChatView from "@/components/chat/ChatView";
 const StoriesBar = lazy(() => import("@/components/stories/StoriesBar"));
+const ChatView = lazy(() => import("@/components/chat/ChatView"));
 import { MessageCircle, Shield } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -69,7 +69,9 @@ const Index = () => {
         {/* Right chat area */}
         <div className={cn("flex-1 h-full min-w-0", !activeConversation && "hidden md:flex")}>
           {activeConversation ? (
-            <ChatView conversationId={activeConversation} onBack={() => setActiveConversation(null)} />
+            <Suspense fallback={<div className="flex h-full items-center justify-center text-muted-foreground">Loading chat...</div>}>
+              <ChatView conversationId={activeConversation} onBack={() => setActiveConversation(null)} />
+            </Suspense>
           ) : (
             <div className="flex h-full flex-col items-center justify-center text-muted-foreground px-6 text-center">
               <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10 mb-4">

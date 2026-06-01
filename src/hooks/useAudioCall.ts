@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
-import { getMyConversationIds } from '@/lib/my-conversations';
 import type { Tables } from '@/integrations/supabase/types';
 
 export type CallState = 'idle' | 'calling' | 'ringing' | 'in_call' | 'ended';
@@ -26,6 +25,7 @@ const ICE_SERVERS: RTCIceServer[] = [
 ];
 
 type Channel = ReturnType<typeof supabase.channel>;
+const callChannelName = (userId: string) => `call-user:${userId}`;
 
 export const useAudioCall = () => {
   const { user } = useAuth();
@@ -37,7 +37,8 @@ export const useAudioCall = () => {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-  // One channel per conversation, used for BOTH send and receive.
+  // One inbound signaling channel per user. Outbound peer channels are opened
+  // lazily only while placing a call.
   const channelsRef = useRef<Map<string, { ch: Channel; ready: Promise<void> }>>(new Map());
   const activeConvRef = useRef<string | null>(null);
   const peerIdRef = useRef<string | null>(null);
@@ -115,13 +116,25 @@ export const useAudioCall = () => {
     event: string,
     payload: Partial<SignalPayload>,
   ) => {
-    if (!user) return;
-    const entry = channelsRef.current.get(conversationId);
+    const to = payload.to || peerIdRef.current || '';
+    if (!user || !to) return;
+    const channelName = callChannelName(to);
+    let entry = channelsRef.current.get(channelName);
+    if (!entry) {
+      const ch = supabase.channel(channelName, {
+        config: { broadcast: { self: false, ack: true } },
+      });
+      const ready = new Promise<void>((resolve) => {
+        ch.subscribe((status) => { if (status === 'SUBSCRIBED') resolve(); });
+      });
+      entry = { ch, ready };
+      channelsRef.current.set(channelName, entry);
+    }
     if (!entry) return;
     await entry.ready;
     const fullPayload = {
       from: user.id,
-      to: peerIdRef.current || payload.to || '',
+      to,
       conversationId,
       ...payload,
     };
@@ -156,31 +169,22 @@ export const useAudioCall = () => {
     return pc;
   }, [sendOnChannel]);
 
-  // Subscribe to call channels for all the user's conversations.
   useEffect(() => {
     if (!user) return;
-    let mounted = true;
-    let subscribed: string[] = [];
+    const inboundName = callChannelName(user.id);
+    const ch = supabase.channel(inboundName, {
+      config: { broadcast: { self: false, ack: true } },
+    });
 
-    const subscribeTo = (conversationId: string) => {
-      if (channelsRef.current.has(conversationId)) return;
-      const ch = supabase.channel(`call:${conversationId}`, {
-        config: { broadcast: { self: false, ack: true } },
-      });
-
-      ch.on('broadcast', { event: 'call-offer' }, async ({ payload }) => {
+    ch.on('broadcast', { event: 'call-offer' }, async ({ payload }) => {
         const p = payload as SignalPayload;
         if (!user || p.to !== user.id) return;
         // Already busy → decline
         if (pcRef.current || stateRef.current !== 'idle') {
-          ch.send({
-            type: 'broadcast',
-            event: 'call-decline',
-            payload: { from: user.id, to: p.from, conversationId },
-          });
+          void sendOnChannel(p.conversationId, 'call-decline', { to: p.from });
           return;
         }
-        activeConvRef.current = conversationId;
+        activeConvRef.current = p.conversationId;
         peerIdRef.current = p.from;
         incomingOfferRef.current = p.sdp || null;
         const { data: profile } = await supabase
@@ -195,7 +199,7 @@ export const useAudioCall = () => {
       ch.on('broadcast', { event: 'call-answer' }, async ({ payload }) => {
         const p = payload as SignalPayload;
         if (!user || p.to !== user.id || !pcRef.current || !p.sdp) return;
-        if (activeConvRef.current !== conversationId) return;
+        if (activeConvRef.current !== p.conversationId) return;
         if (offerRetryRef.current) { clearTimeout(offerRetryRef.current); offerRetryRef.current = null; }
         try {
           await pcRef.current.setRemoteDescription(new RTCSessionDescription(p.sdp));
@@ -211,7 +215,7 @@ export const useAudioCall = () => {
       ch.on('broadcast', { event: 'ice-candidate' }, async ({ payload }) => {
         const p = payload as SignalPayload;
         if (!user || p.to !== user.id || !p.candidate) return;
-        if (activeConvRef.current !== conversationId) return;
+        if (activeConvRef.current !== p.conversationId) return;
         if (!pcRef.current?.remoteDescription) {
           pendingIceRef.current.push(p.candidate);
           return;
@@ -222,57 +226,30 @@ export const useAudioCall = () => {
       ch.on('broadcast', { event: 'call-decline' }, ({ payload }) => {
         const p = payload as SignalPayload;
         if (!user || p.to !== user.id) return;
-        if (activeConvRef.current !== conversationId) return;
+        if (activeConvRef.current !== p.conversationId) return;
         endLocalRef.current();
       });
 
       ch.on('broadcast', { event: 'call-hangup' }, ({ payload }) => {
         const p = payload as SignalPayload;
         if (!user || p.to !== user.id) return;
-        if (activeConvRef.current !== conversationId) return;
+        if (activeConvRef.current !== p.conversationId) return;
         endLocalRef.current();
       });
 
-      const ready = new Promise<void>((resolve) => {
-        ch.subscribe((status) => {
-          if (status === 'SUBSCRIBED') resolve();
-        });
-      });
-
-      channelsRef.current.set(conversationId, { ch, ready });
-      subscribed.push(conversationId);
-    };
-
-    (async () => {
-      const ids = await getMyConversationIds(user.id);
-      if (!mounted) return;
-      ids.forEach(subscribeTo);
-    })();
+    const ready = new Promise<void>((resolve) => {
+      ch.subscribe((status) => { if (status === 'SUBSCRIBED') resolve(); });
+    });
+    channelsRef.current.set(inboundName, { ch, ready });
 
     return () => {
-      mounted = false;
-      for (const id of subscribed) {
-        const entry = channelsRef.current.get(id);
-        if (entry) supabase.removeChannel(entry.ch);
-        channelsRef.current.delete(id);
-      }
+      supabase.removeChannel(ch);
+      channelsRef.current.delete(inboundName);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
-  const ensureChannel = useCallback((conversationId: string): Promise<void> => {
-    let entry = channelsRef.current.get(conversationId);
-    if (entry) return entry.ready;
-    // Create on the fly (e.g. brand new conversation not yet in participants snapshot)
-    const ch = supabase.channel(`call:${conversationId}`, {
-      config: { broadcast: { self: false, ack: true } },
-    });
-    const ready = new Promise<void>((resolve) => {
-      ch.subscribe((status) => { if (status === 'SUBSCRIBED') resolve(); });
-    });
-    channelsRef.current.set(conversationId, { ch, ready });
-    return ready;
-  }, []);
+  const ensureChannel = useCallback((_conversationId: string): Promise<void> => Promise.resolve(), []);
 
   const startCall = useCallback(async (
     conversationId: string,

@@ -2,21 +2,21 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { cn } from '@/lib/utils';
 import { safeFormat } from '@/lib/date-utils';
 import { Check, CheckCheck, Reply, Trash2, Ban, Download, RotateCw, Play, Pause, Mic, Smile, Eye, EyeOff, Loader2, Pencil, X } from 'lucide-react';
-import { motion } from 'framer-motion';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import type { Database } from '@/integrations/supabase/types';
 import MediaRenderer from './MediaRenderer';
-import ImageLightbox from './ImageLightbox';
 import { supabase } from '@/integrations/supabase/client';
 import { useToast } from '@/hooks/use-toast';
 import { extractUrls, sanitizeUrl } from '@/lib/media-utils';
 import { downloadFile } from '@/lib/download-utils';
-import { memo, useState, useRef, useEffect, useCallback } from 'react';
+import { lazy, memo, Suspense, useState, useRef, useEffect, useCallback } from 'react';
 import ReactionPicker from './ReactionPicker';
 import MessageReactions from './MessageReactions';
 import type { AggregatedReaction } from '@/hooks/useMessageReactions';
 import { Textarea } from '@/components/ui/textarea';
+
+const ImageLightbox = lazy(() => import('./ImageLightbox'));
 
 type MessageStatus = Database['public']['Enums']['message_status'];
 
@@ -350,19 +350,21 @@ const MessageBubble = ({
             </span>
           </button>
         </Wrapper>
-        {voUrl && (
-          <ImageLightbox
-            src={voUrl}
-            open={voLightboxOpen}
-            onOpenChange={(o) => {
-              setVoLightboxOpen(o);
-              if (!o) {
-                setVoUrl(null);
-                setVoOpenedLocal(true);
-              }
-            }}
-            oneTime
-          />
+        {voUrl && voLightboxOpen && (
+          <Suspense fallback={null}>
+            <ImageLightbox
+              src={voUrl}
+              open={voLightboxOpen}
+              onOpenChange={(o) => {
+                setVoLightboxOpen(o);
+                if (!o) {
+                  setVoUrl(null);
+                  setVoOpenedLocal(true);
+                }
+              }}
+              oneTime
+            />
+          </Suspense>
         )}
       </>
     );
@@ -630,13 +632,17 @@ const MessageBubble = ({
               >
                 <Download className="h-3.5 w-3.5" />
               </button>
-              <ImageLightbox
-                src={msg.file_url}
-                alt={msg.file_name || 'Image'}
-                fileName={msg.file_name || undefined}
-                open={imgLightboxOpen}
-                onOpenChange={setImgLightboxOpen}
-              />
+              {imgLightboxOpen && (
+                <Suspense fallback={null}>
+                  <ImageLightbox
+                    src={msg.file_url}
+                    alt={msg.file_name || 'Image'}
+                    fileName={msg.file_name || undefined}
+                    open={imgLightboxOpen}
+                    onOpenChange={setImgLightboxOpen}
+                  />
+                </Suspense>
+              )}
             </div>
           )}
 
@@ -929,7 +935,7 @@ const MessageBubble = ({
   );
 };
 
-/** Animate only when requested (latest bubble); otherwise render a plain div for perf. */
+/** Lightweight wrapper: CSS handles tiny entry motion without loading animation libs. */
 const Wrapper = ({
   animate,
   className,
@@ -941,19 +947,7 @@ const Wrapper = ({
   id?: string;
   children: React.ReactNode;
 }) => {
-  if (animate) {
-    return (
-      <motion.div
-        id={id}
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    );
-  }
-  return <div id={id} className={className}>{children}</div>;
+  return <div id={id} className={cn(className, animate && 'animate-in fade-in-0 slide-in-from-bottom-2 duration-150')}>{children}</div>;
 };
 
 export default memo(MessageBubble);
