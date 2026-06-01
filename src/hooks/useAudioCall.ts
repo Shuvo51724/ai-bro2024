@@ -117,7 +117,7 @@ export const useAudioCall = () => {
     payload: Partial<SignalPayload>,
   ) => {
     if (!user) return;
-    const entry = channelsRef.current.get(conversationId);
+    const entry = channelsRef.current.get(CALL_BROADCAST_CHANNEL);
     if (!entry) return;
     await entry.ready;
     const fullPayload = {
