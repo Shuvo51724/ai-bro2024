@@ -929,7 +929,7 @@ const MessageBubble = ({
   );
 };
 
-/** Animate only when requested (latest bubble); otherwise render a plain div for perf. */
+/** Lightweight wrapper: CSS handles tiny entry motion without loading animation libs. */
 const Wrapper = ({
   animate,
   className,
@@ -941,19 +941,7 @@ const Wrapper = ({
   id?: string;
   children: React.ReactNode;
 }) => {
-  if (animate) {
-    return (
-      <motion.div
-        id={id}
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        className={className}
-      >
-        {children}
-      </motion.div>
-    );
-  }
-  return <div id={id} className={className}>{children}</div>;
+  return <div id={id} className={cn(className, animate && 'animate-in fade-in-0 slide-in-from-bottom-2 duration-150')}>{children}</div>;
 };
 
 export default memo(MessageBubble);
