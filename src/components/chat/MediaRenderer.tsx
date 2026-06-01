@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { ExternalLink, Play } from 'lucide-react';
 import {
   detectEmbed,
@@ -10,8 +10,9 @@ import {
 } from '@/lib/media-utils';
 import LazyImage from '@/components/ui/LazyImage';
 import MediaEmbed from './MediaEmbed';
-import ImageLightbox from './ImageLightbox';
 import { formatDuration } from './MessageBubble';
+
+const ImageLightbox = lazy(() => import('./ImageLightbox'));
 
 interface MediaRendererProps {
   /** Free-form text from a chat message; URLs are auto-detected. */
@@ -93,11 +94,15 @@ const MediaRenderer = ({ text }: MediaRendererProps) => {
             sizes="(max-width: 640px) 80vw, 360px"
           />
         </button>
-        <ImageLightbox
-          src={candidate.url}
-          open={lightboxOpen}
-          onOpenChange={setLightboxOpen}
-        />
+        {lightboxOpen && (
+          <Suspense fallback={null}>
+            <ImageLightbox
+              src={candidate.url}
+              open={lightboxOpen}
+              onOpenChange={setLightboxOpen}
+            />
+          </Suspense>
+        )}
       </>
     );
   }
