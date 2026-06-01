@@ -25,7 +25,7 @@ const ICE_SERVERS: RTCIceServer[] = [
 ];
 
 type Channel = ReturnType<typeof supabase.channel>;
-const CALL_BROADCAST_CHANNEL = 'call-signaling';
+const callChannelName = (userId: string) => `call-user:${userId}`;
 
 export const useAudioCall = () => {
   const { user } = useAuth();
@@ -37,8 +37,8 @@ export const useAudioCall = () => {
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-  // One shared signaling channel. Subscribing per conversation made startup
-  // slower as the conversation list grew.
+  // One inbound signaling channel per user. Outbound peer channels are opened
+  // lazily only while placing a call.
   const channelsRef = useRef<Map<string, { ch: Channel; ready: Promise<void> }>>(new Map());
   const activeConvRef = useRef<string | null>(null);
   const peerIdRef = useRef<string | null>(null);
@@ -116,13 +116,25 @@ export const useAudioCall = () => {
     event: string,
     payload: Partial<SignalPayload>,
   ) => {
-    if (!user) return;
-    const entry = channelsRef.current.get(CALL_BROADCAST_CHANNEL);
+    const to = payload.to || peerIdRef.current || '';
+    if (!user || !to) return;
+    const channelName = callChannelName(to);
+    let entry = channelsRef.current.get(channelName);
+    if (!entry) {
+      const ch = supabase.channel(channelName, {
+        config: { broadcast: { self: false, ack: true } },
+      });
+      const ready = new Promise<void>((resolve) => {
+        ch.subscribe((status) => { if (status === 'SUBSCRIBED') resolve(); });
+      });
+      entry = { ch, ready };
+      channelsRef.current.set(channelName, entry);
+    }
     if (!entry) return;
     await entry.ready;
     const fullPayload = {
       from: user.id,
-      to: peerIdRef.current || payload.to || '',
+      to,
       conversationId,
       ...payload,
     };
