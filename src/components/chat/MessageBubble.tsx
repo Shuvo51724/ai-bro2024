@@ -350,19 +350,21 @@ const MessageBubble = ({
             </span>
           </button>
         </Wrapper>
-        {voUrl && (
-          <ImageLightbox
-            src={voUrl}
-            open={voLightboxOpen}
-            onOpenChange={(o) => {
-              setVoLightboxOpen(o);
-              if (!o) {
-                setVoUrl(null);
-                setVoOpenedLocal(true);
-              }
-            }}
-            oneTime
-          />
+        {voUrl && voLightboxOpen && (
+          <Suspense fallback={null}>
+            <ImageLightbox
+              src={voUrl}
+              open={voLightboxOpen}
+              onOpenChange={(o) => {
+                setVoLightboxOpen(o);
+                if (!o) {
+                  setVoUrl(null);
+                  setVoOpenedLocal(true);
+                }
+              }}
+              oneTime
+            />
+          </Suspense>
         )}
       </>
     );
@@ -630,13 +632,17 @@ const MessageBubble = ({
               >
                 <Download className="h-3.5 w-3.5" />
               </button>
-              <ImageLightbox
-                src={msg.file_url}
-                alt={msg.file_name || 'Image'}
-                fileName={msg.file_name || undefined}
-                open={imgLightboxOpen}
-                onOpenChange={setImgLightboxOpen}
-              />
+              {imgLightboxOpen && (
+                <Suspense fallback={null}>
+                  <ImageLightbox
+                    src={msg.file_url}
+                    alt={msg.file_name || 'Image'}
+                    fileName={msg.file_name || undefined}
+                    open={imgLightboxOpen}
+                    onOpenChange={setImgLightboxOpen}
+                  />
+                </Suspense>
+              )}
             </div>
           )}
 
