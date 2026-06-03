@@ -40,6 +40,10 @@ const StoriesBar = () => {
       storiesByUser.set(s.user_id, arr);
     }
     const userIds = Array.from(storiesByUser.keys());
+    if (!userIds.length) {
+      setGroupedStories([]);
+      return;
+    }
     const { data: profiles } = await supabase
       .from('profiles')
       .select('user_id, username, avatar_url')
@@ -67,7 +71,22 @@ const StoriesBar = () => {
   };
 
   useEffect(() => {
-    fetchStories();
+    // Defer the initial fetch off the critical render path.
+    const ric: ((cb: () => void) => number) | undefined =
+      (typeof window !== 'undefined' && (window as any).requestIdleCallback) || undefined;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let idleHandle: number | null = null;
+    if (ric) {
+      idleHandle = ric(() => { void fetchStories(); });
+    } else {
+      timer = setTimeout(() => { void fetchStories(); }, 800);
+    }
+    return () => {
+      if (timer) clearTimeout(timer);
+      if (idleHandle != null && (window as any).cancelIdleCallback) {
+        (window as any).cancelIdleCallback(idleHandle);
+      }
+    };
   }, [user]);
 
   const myStory = groupedStories.find(g => g.userId === user?.id);
