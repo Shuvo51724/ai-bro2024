@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { playNotifySound } from '@/lib/notification-sound';
@@ -51,6 +51,16 @@ export const useInAppNotifications = (options?: { enabled?: boolean }) => {
     }));
   }, []);
 
+  // Keep latest prefs / notifier in refs so the realtime subscription effect
+  // does NOT re-run (and tear down the channel) every time they change.
+  const prefsRef = useRef(prefs);
+  const showNotificationRef = useRef(showNotification);
+  useEffect(() => { prefsRef.current = prefs; }, [prefs]);
+  useEffect(() => { showNotificationRef.current = showNotification; }, [showNotification]);
+
+  // One-shot initial load — fires only when the sheet opens for the first time
+  // (enabled=true) or once for the badge count. Independent of the realtime
+  // subscription so prefs/showNotification changes never re-trigger it.
   useEffect(() => {
     if (!user) {
       setNotifications([]);
@@ -90,7 +100,13 @@ export const useInAppNotifications = (options?: { enabled?: boolean }) => {
     } else if (!hasLoadedList) {
       void loadCount();
     }
+    return () => { cancelled = true; };
+  }, [user, enabled, hasLoadedList, enrich]);
 
+  // Realtime subscription — created ONCE per user.id. Reads latest prefs /
+  // notifier via refs so notification-preference toggles don't recreate it.
+  useEffect(() => {
+    if (!user) return;
     const channel = supabase
       .channel(`notifications-${user.id}`)
       .on(
@@ -98,15 +114,20 @@ export const useInAppNotifications = (options?: { enabled?: boolean }) => {
         { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${user.id}` },
         async (payload) => {
           const row = payload.new as AppNotification;
-          // Only enrich + insert into the list if we've actually loaded it.
-          // Otherwise just bump the lightweight unread badge counter.
-          if (hasLoadedList) {
-            const [enriched] = await enrich([row]);
-            setNotifications((prev) => [enriched, ...prev].slice(0, 50));
-          } else {
-            setUnreadCountServer((c) => c + 1);
-          }
-          if (prefs.enabled) {
+          // Always bump the badge counter; also push into the list if loaded.
+          setUnreadCountServer((c) => c + 1);
+          setNotifications((prev) => {
+            // If list hasn't been loaded yet, leave it empty — the lazy load
+            // path will fetch it when the user opens the sheet.
+            if (prev.length === 0 && !prev.some((n) => n.id === row.id)) return prev;
+            return [row, ...prev].slice(0, 50);
+          });
+          // Enrich asynchronously without blocking.
+          void enrich([row]).then(([e]) => {
+            setNotifications((prev) => prev.map((n) => (n.id === e.id ? e : n)));
+          });
+          const currentPrefs = prefsRef.current;
+          if (currentPrefs.enabled) {
             const actorName = row.actor_id ? 'Someone' : 'Someone';
             const titleMap: Record<string, string> = {
               post_like: `${actorName} liked your post`,
@@ -118,14 +139,14 @@ export const useInAppNotifications = (options?: { enabled?: boolean }) => {
             };
             const title = titleMap[row.type] || `${actorName} sent you a notification`;
             const body = row.preview || row.emoji || '';
-            if (prefs.desktop) {
-              showNotification(title, {
+            if (currentPrefs.desktop) {
+              showNotificationRef.current(title, {
                 body,
                 tag: `notif-${row.id}`,
                 icon: '/placeholder.svg',
               });
             }
-            if (prefs.sound) playNotifySound();
+            if (currentPrefs.sound) playNotifySound();
           }
         },
       )
@@ -135,18 +156,15 @@ export const useInAppNotifications = (options?: { enabled?: boolean }) => {
         (payload) => {
           const row = payload.new as AppNotification;
           setNotifications((prev) => prev.map((n) => (n.id === row.id ? { ...n, ...row } : n)));
-          if (!hasLoadedList && row.read) {
-            setUnreadCountServer((c) => Math.max(0, c - 1));
-          }
+          if (row.read) setUnreadCountServer((c) => Math.max(0, c - 1));
         },
       )
       .subscribe();
 
     return () => {
-      cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [user, enabled, hasLoadedList, enrich, prefs, showNotification]);
+  }, [user?.id, enrich]);
 
   const unreadCount = useMemo(
     () => (hasLoadedList ? notifications.filter((n) => !n.read).length : unreadCountServer),
