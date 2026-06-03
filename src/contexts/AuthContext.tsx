@@ -135,83 +135,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  // Update online status — only run once per user id (not on every user object
-  // change), and only flip to offline on actual page unload, not on hot reloads
-  // or auth re-renders. This avoids the online/offline PATCH storm we saw.
+  // Online presence is broadcast via the shared Supabase Realtime channel in
+  // src/lib/online-presence.ts — no per-tick PATCH /profiles needed. We only
+  // write to the row twice: once when the user logs in (so the column reflects
+  // a recent session) and once on real page unload (so peers see "Last seen").
   useEffect(() => {
     if (!user) return;
     const userId = user.id;
-    let cancelled = false;
+    void supabase
+      .from('profiles')
+      .update({ is_online: true, last_seen: new Date().toISOString() })
+      .eq('user_id', userId);
 
-    // Throttle PATCH /profiles online updates so focus/visibility/heartbeat
-    // bursts can't trigger several writes in a few seconds.
-    let lastOnlineAt = 0;
-    const ONLINE_MIN_GAP_MS = 20 * 1000;
-    const setOnline = async () => {
-      const now = Date.now();
-      if (now - lastOnlineAt < ONLINE_MIN_GAP_MS) return;
-      lastOnlineAt = now;
-      const { error } = await supabase
-        .from('profiles')
-        .update({ is_online: true, last_seen: new Date().toISOString() })
-        .eq('user_id', userId);
-      if (error) {
-        logDebug('error', 'AuthContext.presence',
-          `setOnline failed: ${error.message}`, { code: (error as any)?.code });
-      } else {
-        logDebug('auth', 'AuthContext.presence', 'setOnline ok');
-      }
-    };
     const setOffline = () => {
-      // Fire-and-forget on unload (sendBeacon-like best effort).
       void supabase
         .from('profiles')
         .update({ is_online: false, last_seen: new Date().toISOString() })
         .eq('user_id', userId);
     };
-
-    // Heartbeat while the tab is visible so other clients see Online in near real time.
-    const HEARTBEAT_MS = 25 * 1000;
-    const tick = () => {
-      if (cancelled) return;
-      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
-        void setOnline();
-      }
-    };
-    tick();
-    const interval = setInterval(tick, HEARTBEAT_MS);
-
-    let hideTimer: ReturnType<typeof setTimeout> | null = null;
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
-        void setOnline();
-      } else {
-        // Don't flip offline immediately — brief tab switches shouldn't make
-        // peers see "Last seen". Wait 60s; pagehide/beforeunload still flip
-        // immediately for real navigations.
-        if (hideTimer) clearTimeout(hideTimer);
-        hideTimer = setTimeout(() => {
-          hideTimer = null;
-          if (document.visibilityState !== 'visible') setOffline();
-        }, 60 * 1000);
-      }
-    };
-    const handleFocus = () => { void setOnline(); };
-
     window.addEventListener('beforeunload', setOffline);
     window.addEventListener('pagehide', setOffline);
-    window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', handleVisibility);
-
     return () => {
-      cancelled = true;
       window.removeEventListener('beforeunload', setOffline);
       window.removeEventListener('pagehide', setOffline);
-      window.removeEventListener('focus', handleFocus);
-      document.removeEventListener('visibilitychange', handleVisibility);
-      clearInterval(interval);
-      if (hideTimer) clearTimeout(hideTimer);
     };
   }, [user?.id]);
 
