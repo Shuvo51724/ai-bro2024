@@ -56,19 +56,25 @@ export const TelemetryProvider = ({ children }: { children: ReactNode }) => {
     }).catch(() => {/* swallow */});
   }, [user, consent, sessionId]);
 
-  // Heartbeat — last_active update every 30s when visible
+  // Heartbeat — last_active update every 2 minutes when visible (was 30s).
   useEffect(() => {
     if (!user || consent !== 'accepted') return;
     let cancelled = false;
+    let lastWriteAt = 0;
+    const MIN_GAP_MS = 120_000;
     const tick = async () => {
-      if (cancelled || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return;
+      if (cancelled) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastWriteAt < MIN_GAP_MS) return;
+      lastWriteAt = now;
       await supabase.from('user_sessions')
         .update({ last_active: new Date().toISOString() })
         .eq('session_id', sessionId)
         .eq('user_id', user.id);
     };
     void tick();
-    const interval = setInterval(tick, 30_000);
+    const interval = setInterval(tick, MIN_GAP_MS);
     return () => { cancelled = true; clearInterval(interval); };
   }, [user, consent, sessionId]);
 
