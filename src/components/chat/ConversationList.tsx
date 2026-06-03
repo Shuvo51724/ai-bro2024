@@ -80,7 +80,7 @@ const ConversationList = ({ activeConversation, onSelectConversation }: Conversa
     if (!user) return;
     // Coalesce concurrent calls (StrictMode double-mount, focus + initial mount, etc.)
     if (inflightRef.current) return inflightRef.current;
-    if (Date.now() - lastFetchRef.current < 1500) return;
+    if (Date.now() - lastFetchRef.current < 15_000) return;
     lastFetchRef.current = Date.now();
     const run = (async () => {
       const [{ data, error }, contactsRes] = await Promise.all([
